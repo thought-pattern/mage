@@ -341,7 +341,7 @@ def fetch_vector_index_specs(memgraph: gqlalchemy_Memgraph, vector_rows: list[di
 def write_cypher_export(
     out,
     ctx: mgp_ProcCtx,
-    memgraph: gqlalchemy_Memgraph,
+    memgraph: mgp_Nullable[gqlalchemy_Memgraph],
     config: mgp_Map,
     import_id: str,
 ) -> None:

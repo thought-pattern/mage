@@ -1,4 +1,5 @@
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
+from importlib import import_module
 import multiprocessing as mp
 import os
 import sys
@@ -212,8 +213,8 @@ def cpu_compute(
     model_name: str = "all-MiniLM-L6-v2",
     batch_size: int = 2000,
     return_embeddings: bool = False,
-    dimension: int = None,
-) -> mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]):
+    dimension: mgp.Nullable[int] = None,
+) -> mgp.Record:
     _ensure_positive_int(batch_size, "batch_size")
     model = _get_or_load_model(model_name, "cpu")
     vertex_input = isinstance(embedding_property, str)
@@ -263,8 +264,8 @@ def single_gpu_compute(
     batch_size: int = 2000,
     device: int = 0,
     return_embeddings: bool = False,
-    dimension: int = None,
-) -> mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]):
+    dimension: mgp.Nullable[int] = None,
+) -> mgp.Record:
     _ensure_positive_int(batch_size, "batch_size")
     vertex_input = isinstance(embedding_property, str)
     try:
@@ -327,14 +328,14 @@ def multi_gpu_compute(
     chunk_size: int = 48,
     gpus: List[int] = [0],
     return_embeddings: bool = False,
-    dimension: int = None,
-) -> mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]):
+    dimension: mgp.Nullable[int] = None,
+) -> mgp.Record:
     _ensure_positive_int(batch_size, "batch_size")
     _ensure_positive_int(chunk_size, "chunk_size")
     vertex_input = isinstance(embedding_property, str)
 
     try:
-        import embed_worker
+        embed_worker = import_module("embed_worker")
     except Exception as e:
         logger.error(f"Failed to import worker module: {e}")
         return return_data(
@@ -431,6 +432,12 @@ def multi_gpu_compute(
     )
 
 
+def response_data(response) -> list:
+    """The embedding items of a LiteLLM response, one per input. LiteLLM types a call as returning either the response or
+    a coroutine, and without `aembedding` it returns the response."""
+    return response["data"]
+
+
 def resolve_remote_model(model_name):
     """Ask LiteLLM whether ``model_name`` belongs to one of its providers.
 
@@ -450,9 +457,9 @@ def resolve_remote_model(model_name):
 def remote_compute(
     input_items: mgp.Any,
     cfg: mgp.Map,
-    dimension: int,
+    dimension: mgp.Nullable[int],
     resolved,
-) -> mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]):
+) -> mgp.Record:
     """LiteLLM-routed remote embedding path.
 
     Fans chunks across a small thread pool, preserves input order, and
@@ -461,6 +468,9 @@ def remote_compute(
     — the caller catches and converts to ``success=False``.
     """
 
+    if litellm is None:
+        raise RuntimeError("LiteLLM is not installed")
+    embed = litellm.embedding
     _model, provider, default_api_base = resolved
     vertex_input = isinstance(cfg["embedding_property"], str)
     texts = build_texts(input_items, cfg["excluded_properties"]) if vertex_input else list(input_items)
@@ -495,8 +505,7 @@ def remote_compute(
         base_kwargs["dimensions"] = cfg["dimensions"]
 
     def _call(chunk_texts):
-        resp = litellm.embedding(input=chunk_texts, **base_kwargs)
-        data = resp["data"]
+        data = response_data(embed(input=chunk_texts, **base_kwargs))
         # Defensive: count mismatch silently truncates the vertex write-back loop;
         # out-of-order responses misalign embeddings to inputs. OpenAI's schema
         # exposes an `index` field for exactly this reason — sort by it when
@@ -508,10 +517,10 @@ def remote_compute(
             return item.get("index") if isinstance(item, dict) else getattr(item, "index", None)
 
         if data and all(_idx(d) is not None for d in data):
-            data = sorted(data, key=_idx)
+            data = sorted(data, key=lambda item: _idx(item) or 0)
         return [d["embedding"] for d in data]
 
-    results = [None] * len(chunks)
+    results: list = [None] * len(chunks)
     ex = ThreadPoolExecutor(max_workers=cfg["concurrency"])
     try:
         fut2idx = {ex.submit(_call, c): i for i, c in enumerate(chunks)}
@@ -555,7 +564,7 @@ def return_data(
     embedding_property_name: mgp.Nullable[str] = "embedding",
     return_embeddings: bool = False,
     success: bool = True,
-    dimension: int = None,
+    dimension: mgp.Nullable[int] = None,
 ) -> mgp.Any:
     """
     Return embeddings and success status.
@@ -885,8 +894,9 @@ def _remote_model_info(configuration, resolved):
     if requested_dimensions:
         kwargs["dimensions"] = requested_dimensions
 
-    resp = litellm.embedding(**kwargs)
-    dim = len(resp["data"][0]["embedding"])
+    if litellm is None:
+        raise RuntimeError("LiteLLM is not installed")
+    dim = len(response_data(litellm.embedding(**kwargs))[0]["embedding"])
     info = {
         "model_name": configuration["model_name"],
         "dimension": dim,
@@ -898,22 +908,24 @@ def _remote_model_info(configuration, resolved):
     return dict(info)
 
 
-@mgp.read_proc
 def model_info(
     configuration: mgp.Map = {},
-) -> mgp.Record(info=mgp.Map):
+):
     configuration = validate_configuration(dict(configuration))
 
     info = get_model_info(configuration)
     return mgp.Record(info=info)
 
 
-@mgp.write_proc
+model_info.__annotations__["return"] = mgp.Record(info=mgp.Map)
+model_info = mgp.read_proc(model_info)
+
+
 def node_sentence(
     ctx: mgp.ProcCtx,
     input_nodes: mgp.Nullable[mgp.List[mgp.Vertex]] = None,
     configuration: mgp.Map = {},
-) -> mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]):
+):
     logger.info(f"compute_embeddings: starting (py_exec={sys.executable}, py_ver={sys.version.split()[0]})")
 
     configuration = validate_configuration(dict(configuration))
@@ -922,12 +934,17 @@ def node_sentence(
     return compute_embeddings(vertices, configuration)
 
 
-@mgp.read_proc
+node_sentence.__annotations__["return"] = mgp.Record(
+    success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]
+)
+node_sentence = mgp.write_proc(node_sentence)
+
+
 def text(
     ctx: mgp.ProcCtx,
     input_strings: mgp.List[str],
     configuration: mgp.Map = {},
-) -> mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int]):
+):
     logger.info(f"embed: starting (py_exec={sys.executable}, py_ver={sys.version.split()[0]})")
 
     cfg_copy = dict(configuration)
@@ -935,3 +952,7 @@ def text(
     cfg_copy = validate_configuration(cfg_copy)
 
     return compute_embeddings(input_strings, cfg_copy)
+
+
+text.__annotations__["return"] = mgp.Record(success=bool, embeddings=mgp.Nullable[mgp.List[list]], dimension=mgp.Nullable[int])
+text = mgp.read_proc(text)

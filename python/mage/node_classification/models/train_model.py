@@ -88,9 +88,9 @@ def train_epoch(
         loader_module = import_module("torch_geometric.loader")
     except ModuleNotFoundError as err:
         raise ModuleNotFoundError("Node-classification training requires torch-geometric") from err
-    loader_type = getattr(loader_module, "HGTLoader", False)
-    if not callable(loader_type):
+    if not callable(getattr(loader_module, "HGTLoader", False)):
         raise ImportError("torch_geometric.loader does not provide HGTLoader")
+    loader_type = loader_module.HGTLoader
 
     observed_data = data[observed_attribute]
     has_train = bool(observed_data.train_mask.any().item())

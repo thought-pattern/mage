@@ -90,6 +90,11 @@ connection_lock = Lock()
 thread_client_state = thread_local()
 
 
+def response_body(response) -> dict:
+    """The decoded body of an Elasticsearch response; a response that carries no body attribute is its own body."""
+    return dict(getattr(response, "body", response))
+
+
 def build_es_client(
     elastic_url: str,
     ca_certs: str = "",
@@ -470,7 +475,7 @@ def connect(
     displaced_default_slot = None
     try:
         info_resp = candidate.info()
-        connection_status = dict(info_resp.body if hasattr(info_resp, "body") else info_resp)
+        connection_status = response_body(info_resp)
         new_slot = {"client": candidate, "refs": 2}
         with connection_lock:
             displaced_thread_slot = getattr(thread_client_state, "slot", None)
@@ -545,8 +550,8 @@ def create_index(
     logger.info(f"Schema dict: {schema_json}")
     with leased_client(connection_config) as active_client:
         create_resp = active_client.options(ignore_status=400).indices.create(index=index_name, body=schema_json)
-        body = create_resp.body if hasattr(create_resp, "body") else create_resp
-    computed_return_value = mgp_Record(response=dict(body))
+        body = response_body(create_resp)
+    computed_return_value = mgp_Record(response=body)
     return computed_return_value
 
 
