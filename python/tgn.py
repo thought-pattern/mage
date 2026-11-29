@@ -378,27 +378,58 @@ def set_tgn(
 #
 
 
+def draw_unobserved_pairs(
+    known_nodes: list[int], observed: set, count: int, allow_self_pairs: bool, replace: bool
+) -> list[tuple[int, int]]:
+    """
+    Draws count random pairs of known_nodes that are not in observed, rejecting observed pairs, and self pairs unless
+    allowed, as they come up. Pairs repeat only when replace is set. The caller guarantees that most possible pairs are
+    unobserved, so draws are accepted at a steady rate and the loop ends without a bound on attempts.
+    """
+    picks: list[tuple[int, int]] = []
+    seen: set = set()
+    while len(picks) < count:
+        for src_idx, dest_idx in np_random.randint(0, len(known_nodes), size=(count, 2)):
+            pair = (known_nodes[src_idx], known_nodes[dest_idx])
+            if (pair[0] == pair[1] and not allow_self_pairs) or pair in observed or (not replace and pair in seen):
+                continue
+            picks.append(pair)
+            seen.add(pair)
+            if len(picks) == count:
+                break
+    return picks
+
+
 def sample_negative(negative_num: int) -> tuple[np_ndarray, np_ndarray]:
     """
     Samples negative (source, destination) pairs strictly outside observed interactions in all_edges.
     Prefers distinct endpoints when unobserved distinct pairs exist; returns empty arrays only when every
-    possible pair among known nodes has already been observed.
+    possible pair among known nodes has already been observed. Pairs differ from one another unless fewer unobserved
+    pairs exist than requested. Unobserved pairs are listed only when they are no more numerous than the observed pairs
+    already held; otherwise they are drawn at random with observed pairs rejected, so memory never grows with the
+    square of the node count.
     """
     if negative_num <= 0:
         return np_empty(0, dtype=int), np_empty(0, dtype=int)
     all_edges = query_module_tgn.get("all_edges", set())
     known_nodes = sorted({int(node) for src, dest in all_edges for node in (src, dest)})
-    distinct_candidates = [(u, v) for u in known_nodes for v in known_nodes if u != v and (u, v) not in all_edges]
-    candidates = (
-        distinct_candidates
-        if distinct_candidates
-        else [(u, v) for u in known_nodes for v in known_nodes if (u, v) not in all_edges]
-    )
-    if not candidates:
+    node_count = len(known_nodes)
+    observed_distinct = sum(1 for src, dest in all_edges if src != dest)
+    allow_self_pairs = node_count * (node_count - 1) <= observed_distinct
+    if allow_self_pairs:
+        unobserved_total = node_count * node_count - len(all_edges)
+    else:
+        unobserved_total = node_count * (node_count - 1) - observed_distinct
+    if unobserved_total <= 0:
         return np_empty(0, dtype=int), np_empty(0, dtype=int)
-    chosen = np_random.choice(len(candidates), negative_num, replace=len(candidates) < negative_num)
-    neg_sources = np_array([candidates[idx][0] for idx in chosen], dtype=int)
-    neg_destinations = np_array([candidates[idx][1] for idx in chosen], dtype=int)
+    replace = unobserved_total < negative_num
+    if unobserved_total <= len(all_edges):
+        candidates = [(u, v) for u in known_nodes for v in known_nodes if (allow_self_pairs or u != v) and (u, v) not in all_edges]
+        picks = [candidates[idx] for idx in np_random.choice(len(candidates), negative_num, replace=replace)]
+    else:
+        picks = draw_unobserved_pairs(known_nodes, all_edges, negative_num, allow_self_pairs, replace)
+    neg_sources = np_array([pair[0] for pair in picks], dtype=int)
+    neg_destinations = np_array([pair[1] for pair in picks], dtype=int)
     return neg_sources, neg_destinations
 
 

@@ -64,7 +64,7 @@ def cypher_identifier(name: str) -> str:
 def split_cypher_statements(script: str) -> list[tuple[int, str]]:
     """
     Splits a Cypher script into (start_line, statement) pairs on top-level semicolons while preserving semicolons and
-    newlines inside single-quoted strings, double-quoted strings, backtick identifiers, and -- / // / /* */ comments.
+    newlines inside single-quoted strings, double-quoted strings, backtick identifiers, and // and /* */ comments.
     """
     statements: list[tuple[int, str]] = []
     buf: list[str] = []
@@ -86,7 +86,7 @@ def split_cypher_statements(script: str) -> list[tuple[int, str]]:
                     line_num += 1
                 idx += 1
                 continue
-            if (ch == "-" and nxt == "-") or (ch == "/" and nxt == "/"):
+            if ch == "/" and nxt == "/":
                 state = "line_comment"
                 idx += 2
                 continue
