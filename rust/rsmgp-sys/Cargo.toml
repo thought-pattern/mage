@@ -24,7 +24,7 @@ serial_test = "3"
 libc = "0.2.95"
 
 [build-dependencies]
-bindgen = "0.71.1"
+bindgen = "0.73.2"
 
 [dev-dependencies.cargo-husky]
 version = "1"
