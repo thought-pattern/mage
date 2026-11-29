@@ -5,7 +5,7 @@ extend-exclude = ["cpp", "rust"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W"]
-ignore = ["E501", "N811", "UP038"]
+ignore = ["E501", "N811"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true
