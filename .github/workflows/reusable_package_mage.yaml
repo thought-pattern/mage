@@ -107,7 +107,7 @@ jobs:
       s3_package_url: ${{ steps.output-url.outputs.s3_url }}
     steps:            
       - name: Checkout repository and submodules
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive
@@ -457,7 +457,7 @@ jobs:
       last_version: ${{ steps.get-latest-tag.outputs.clean_tag }}
     steps:
       - name: Checkout repository and submodules
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           submodules: recursive

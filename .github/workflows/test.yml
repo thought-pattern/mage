@@ -47,7 +47,7 @@ jobs:
       run_tests: ${{ steps.check_aws_credentials.outputs.AWS_CREDENTIALS_AVAILABLE == 'true' }}
     steps:
       - name: Set up repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
