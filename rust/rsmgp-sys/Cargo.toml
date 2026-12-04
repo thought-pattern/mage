@@ -19,7 +19,7 @@ mockall_double = "0.3"
 chrono = "0.4.19"
 
 [dev-dependencies]
-mockall = "0.14"
+mockall = "0.15"
 serial_test = "4"
 libc = "0.2.95"
 
