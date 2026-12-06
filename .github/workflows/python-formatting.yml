@@ -3,23 +3,11 @@ name: Python Autoformatting
 on:
   pull_request:
     paths:
-      - "python/**/*.py"
-      - "scripts/**/*.py"
-      - "smoke-release-testing/**/*.py"
-      - "e2e/**/*.py"
-      - "e2e_correctness/**/*.py"
-      - "pyproject.toml"
-      - ".github/workflows/python-formatting.yml"
+      - "**/*.py"
   push:
     branches: [develop, main]
     paths:
-      - "python/**/*.py"
-      - "scripts/**/*.py"
-      - "smoke-release-testing/**/*.py"
-      - "e2e/**/*.py"
-      - "e2e_correctness/**/*.py"
-      - "pyproject.toml"
-      - ".github/workflows/python-formatting.yml"
+      - "**/*.py"
   workflow_dispatch:
 
 permissions:
@@ -56,8 +44,8 @@ jobs:
         run: |
           git fetch -q
           git checkout "$BRANCH" --progress
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "Thought Pattern AI"
+          git config user.email "hello@thoughtpattern.ai"
           git pull --ff-only
 
       - name: Run code formatters
