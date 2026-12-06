@@ -1,6 +1,6 @@
 """Utilities for simple mutation."""
 
-from random import choice as random_choice, randint as random_randint
+from random import choice as random_choice
 
 from mage.graph_coloring_module.components.individual import Individual
 from mage.graph_coloring_module.graph import Graph
@@ -31,6 +31,10 @@ class SimpleMutation(Mutation):
         if len(conflict_nodes) == 0:
             return individual, []
         node = random_choice(list(conflict_nodes))
-        color = random_randint(0, individual.no_of_colors - 1)
+        current_color = individual[node]
+        alternative_colors = [color for color in range(individual.no_of_colors) if color != current_color]
+        if not alternative_colors:
+            return individual, []
+        color = random_choice(alternative_colors)
         mutated_indv = individual.replace_unit(node, color)
         return mutated_indv, [node]

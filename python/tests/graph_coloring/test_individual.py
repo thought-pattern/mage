@@ -83,7 +83,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
 
 
 @pytest_mark.parametrize(
-    "no_of_colors,adjacency,chromosome, inds, colors, is_none, expected_chromosome, "
+    "no_of_colors,adjacency,chromosome, inds, colors, expected_exception, expected_chromosome, "
     "expected_conflicts, expected_weights, expected_coloring",
     [
         (
@@ -92,7 +92,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 1, 1, 2, 0],
             [2],
             [0],
-            False,
+            None,
             [1, 1, 0, 2, 0],
             {0, 1},
             2,
@@ -104,7 +104,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 2, 0, 2, 1],
             [6],
             [0],
-            True,
+            IllegalNodeException,
             False,
             False,
             False,
@@ -116,7 +116,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 1, 0, 2, 0],
             [1, 3],
             [2, 0],
-            False,
+            None,
             [1, 2, 0, 0, 0],
             {2, 3},
             3,
@@ -128,7 +128,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 1, 1, 2, 0],
             [2],
             [7],
-            True,
+            IllegalColorException,
             False,
             False,
             False,
@@ -140,7 +140,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 2, 0, 2, 1],
             [0],
             [2],
-            False,
+            None,
             [2, 2, 0, 2, 1],
             {0, 1},
             2,
@@ -152,7 +152,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 1, 0, 2, 2],
             [0, 3],
             [2, 1],
-            False,
+            None,
             [2, 1, 0, 1, 2],
             set(),
             0,
@@ -164,7 +164,7 @@ def test_check_coloring(no_of_colors, adjacency, chromosome, expected):
             [1, 2, 0, 2, 2],
             [0],
             [2],
-            False,
+            None,
             [2, 2, 0, 2, 2],
             {0, 1, 3, 4},
             5,
@@ -178,7 +178,7 @@ def test_replace_units(
     chromosome,
     inds,
     colors,
-    is_none,
+    expected_exception,
     expected_chromosome,
     expected_conflicts,
     expected_weights,
@@ -186,9 +186,9 @@ def test_replace_units(
 ):
     graph = Graph(GRAPH_NODES, adjacency)
     indv = Individual(no_of_colors=no_of_colors, graph=graph, chromosome=chromosome)
-    if is_none:
-        with pytest_raises((IllegalColorException, IllegalNodeException)):
-            new_indv = indv.replace_units(inds, colors)
+    if expected_exception is not None:
+        with pytest_raises(expected_exception):
+            indv.replace_units(inds, colors)
     else:
         new_indv = indv.replace_units(inds, colors)
         assert new_indv.chromosome == expected_chromosome

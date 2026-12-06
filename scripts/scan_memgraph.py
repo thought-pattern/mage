@@ -73,8 +73,13 @@ def find_memgraph_files(start_dir: str) -> list:
     =======
     list: A list of all the files in the directory.
     """
+
+    def handle_walk_error(err: OSError) -> None:
+        target = err.filename or start_dir
+        raise RuntimeError(f"unable to traverse CVE scan directory {target}: {err}") from err
+
     matches = []
-    for dirpath, _, filenames in os_walk(start_dir):
+    for dirpath, _, filenames in os_walk(start_dir, onerror=handle_walk_error):
         for filename in filenames:
             fullpath = f"{dirpath}/{filename}"
             try:

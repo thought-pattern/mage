@@ -226,9 +226,12 @@ class TGN(nn.Module):
     def internal_process_previous_batches(self) -> bool:
         # dict nodeid -> List[event]
         raw_messages = self.raw_message_store.get_messages()
+        ordered_raw_messages = {
+            node: sorted(messages, key=lambda message: message.timestamp) for node, messages in raw_messages.items()
+        }
 
         processed_messages = self.process_raw_messages(
-            raw_messages=raw_messages,
+            raw_messages=ordered_raw_messages,
         )
 
         aggregated_messages = self.aggregate_messages(
@@ -237,7 +240,7 @@ class TGN(nn.Module):
 
         # a node's memory now reflects its messages up to the latest of their timestamps
         update_timestamps = {
-            node: max(message.timestamp for message in messages) for node, messages in raw_messages.items() if messages
+            node: max(message.timestamp for message in messages) for node, messages in ordered_raw_messages.items() if messages
         }
 
         self.update_memory(aggregated_messages, update_timestamps)
@@ -256,18 +259,18 @@ class TGN(nn.Module):
         edge_features: dict[int, torch_Tensor],
         node_features: dict[int, torch_Tensor],
     ) -> bool:
-        # Every node of the batch gets an event list; each interaction is one event, filed under its source node, and
-        # later yields a raw message for both endpoints.
+        # Every node of the batch gets an event list; keep the batch sequence separately so ties break by batch order.
         events: dict[int, list[Event]] = {node: [] for node in set(sources).union(set(destinations))}
+        batch_events: list[Event] = []
         for i in range(len(sources)):
-            events.get(sources[i], []).append(
-                InteractionEvent(
-                    source=sources[i],
-                    dest=destinations[i],
-                    timestamp=timestamps[i],
-                    edge_idx=edge_idxs[i],
-                )
+            event = InteractionEvent(
+                source=sources[i],
+                dest=destinations[i],
+                timestamp=timestamps[i],
+                edge_idx=edge_idxs[i],
             )
+            events.get(sources[i], []).append(event)
+            batch_events.append(event)
 
         self.admit_event_chronology(events)
 
@@ -275,6 +278,7 @@ class TGN(nn.Module):
             events=events,
             edge_features=edge_features,
             node_features=node_features,
+            ordered_events=batch_events,
         )
 
         self.raw_message_store.update_messages(raw_messages)
@@ -339,68 +343,78 @@ class TGN(nn.Module):
         events: dict[int, list[Event]],
         node_features: dict[int, torch_Tensor],
         edge_features: dict[int, torch_Tensor],
+        ordered_events: list[Event] | None = None,
     ) -> dict[int, list[RawMessage]]:
         """Turns each node's events into raw messages from current memory: one per node event and two per interaction
-        event, one filed under each endpoint, with delta time measured from that endpoint's last memory update.
+        event, one filed under each endpoint, ordered stably by event timestamp with delta time measured from that
+        endpoint's last memory update.
         """
         raw_messages = {node: [] for node in events}
-        for node, node_events in events.items():
+        event_stream = (
+            [(event.source, event) for event in ordered_events]
+            if ordered_events is not None
+            else [(node, event) for node, node_events in events.items() for event in node_events]
+        )
+        for node, event in event_stream:
             node_messages = raw_messages.get(node, [])
-            for event in node_events:
-                if node != event.source:
-                    raise ValueError(f"Event source {event.source} does not match message-store node {node}")
-                if isinstance(event, NodeEvent):
-                    default_node_features = torch_zeros(self.num_node_features, device=self.device)
-                    node_feature = node_features.get(node, default_node_features)
-                    node_messages.append(
-                        NodeRawMessage(
-                            source_memory=self.memory.get_node_memory(node),
-                            timestamp=event.timestamp,
-                            node_features=node_feature,
-                            source=node,
-                        )
+            if node != event.source:
+                raise ValueError(f"Event source {event.source} does not match message-store node {node}")
+            if isinstance(event, NodeEvent):
+                node_feature = node_features.get(node)
+                if node_feature is None:
+                    node_feature = torch_zeros(self.num_node_features, device=self.device)
+                node_messages.append(
+                    NodeRawMessage(
+                        source_memory=self.memory.get_node_memory(node),
+                        timestamp=event.timestamp,
+                        node_features=node_feature,
+                        source=node,
                     )
-                elif isinstance(event, InteractionEvent):
-                    # The destination's message is filed under it, so it must be a node of this batch's events.
-                    if event.dest not in raw_messages:
-                        raise KeyError(f"Interaction destination {event.dest} has no message-store entry")
-                    default_edge_features = torch_zeros(self.num_edge_features, device=self.device)
-                    edge_feature = edge_features.get(event.edge_idx, default_edge_features)
-                    # every interaction event creates two raw messages
-                    source_messages = raw_messages.get(event.source, [])
-                    source_messages.append(
-                        InteractionRawMessage(
-                            source_memory=self.memory.get_node_memory(event.source),
-                            timestamp=event.timestamp,
-                            dest_memory=self.memory.get_node_memory(event.dest),
-                            source=node,
-                            edge_features=edge_feature,
-                            delta_time=torch_tensor(
-                                np_array(event.timestamp).astype("float"),
-                                requires_grad=True,
-                                device=self.device,
-                            )
-                            - self.memory.get_last_node_update(event.source),
+                )
+            elif isinstance(event, InteractionEvent):
+                # The destination's message is filed under it, so it must be a node of this batch's events.
+                if event.dest not in raw_messages:
+                    raise KeyError(f"Interaction destination {event.dest} has no message-store entry")
+                edge_feature = edge_features.get(event.edge_idx)
+                if edge_feature is None:
+                    edge_feature = torch_zeros(self.num_edge_features, device=self.device)
+                # every interaction event creates two raw messages
+                source_messages = raw_messages.get(event.source, [])
+                source_messages.append(
+                    InteractionRawMessage(
+                        source_memory=self.memory.get_node_memory(event.source),
+                        timestamp=event.timestamp,
+                        dest_memory=self.memory.get_node_memory(event.dest),
+                        source=node,
+                        edge_features=edge_feature,
+                        delta_time=torch_tensor(
+                            np_array(event.timestamp).astype("float"),
+                            requires_grad=True,
+                            device=self.device,
                         )
+                        - self.memory.get_last_node_update(event.source),
                     )
-                    destination_messages = raw_messages.get(event.dest, [])
-                    destination_messages.append(
-                        InteractionRawMessage(
-                            source_memory=self.memory.get_node_memory(event.dest),
-                            timestamp=event.timestamp,
-                            dest_memory=self.memory.get_node_memory(event.source),
-                            source=event.dest,
-                            edge_features=edge_feature,
-                            delta_time=torch_tensor(
-                                np_array(event.timestamp).astype("float"),
-                                requires_grad=True,
-                                device=self.device,
-                            )
-                            - self.memory.get_last_node_update(event.dest),
+                )
+                destination_messages = raw_messages.get(event.dest, [])
+                destination_messages.append(
+                    InteractionRawMessage(
+                        source_memory=self.memory.get_node_memory(event.dest),
+                        timestamp=event.timestamp,
+                        dest_memory=self.memory.get_node_memory(event.source),
+                        source=event.dest,
+                        edge_features=edge_feature,
+                        delta_time=torch_tensor(
+                            np_array(event.timestamp).astype("float"),
+                            requires_grad=True,
+                            device=self.device,
                         )
+                        - self.memory.get_last_node_update(event.dest),
                     )
-                else:
-                    raise TypeError(f"Unsupported event type: {type(event)}")
+                )
+            else:
+                raise TypeError(f"Unsupported event type: {type(event)}")
+        for messages in raw_messages.values():
+            messages.sort(key=lambda message: message.timestamp)
         return raw_messages
 
     def aggregate_messages(
@@ -555,10 +569,10 @@ class TGN(nn.Module):
 
     def get_edge_features(self, edge_idx: int) -> torch_Tensor:
         # Sampled interactions come from processed batches, which store the features of every edge they admit.
-        if edge_idx not in self.edge_features:
+        edge_feature = self.edge_features.get(edge_idx)
+        if edge_feature is None:
             raise KeyError(f"Edge {edge_idx} was sampled from the temporal neighborhood but has no stored features")
-        computed_return_value = self.edge_features.get(edge_idx, torch_zeros(self.num_edge_features, device=self.device))
-        return computed_return_value
+        return edge_feature
 
     def get_edges_features(self, edge_idxs: list[int]) -> torch_Tensor:
         edges_features = torch_zeros(len(edge_idxs), self.num_edge_features, device=self.device)
@@ -600,11 +614,9 @@ class TGN(nn.Module):
         )
 
         for i, (node, _) in enumerate(graph_nodes):
-            node_feature = (
-                self.node_features.get(node, torch_zeros(self.num_node_features, device=self.device))
-                if node in self.node_features
-                else torch_zeros(self.num_node_features, requires_grad=True, device=self.device)
-            )
+            node_feature = self.node_features.get(node)
+            if node_feature is None:
+                node_feature = torch_zeros(self.num_node_features, requires_grad=True, device=self.device)
             # current memory keeps its autograd history so the loss trains the message function and memory
             # updater; history is truncated only at the batch boundary (Memory.detach_tensor_grads)
             node_memory = self.memory.get_node_memory(node)

@@ -33,7 +33,8 @@ class TemporalNeighborhood:
             raise ValueError("Sources, destinations, edge indexes and timestamps must have the same length")
         for source, destination, edge_idx, timestamp in zip(sources, destinations, edge_idxs, timestamps, strict=True):
             self.insert_neighbor(source, (destination, edge_idx, timestamp))
-            self.insert_neighbor(destination, (source, edge_idx, timestamp))
+            if destination != source:
+                self.insert_neighbor(destination, (source, edge_idx, timestamp))
         return False
 
     def insert_neighbor(self, node: int, entry: tuple[int, int, float]) -> bool:

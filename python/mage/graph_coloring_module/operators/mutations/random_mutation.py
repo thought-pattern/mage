@@ -2,7 +2,6 @@
 
 from random import (
     choice as random_choice,
-    randint as random_randint,
     random as random_random,
 )
 
@@ -57,8 +56,15 @@ class RandomMutation(Mutation):
             if len(non_conflict_nodes) > 0 and random_random() < random_mutation_probability
             else random_choice(list(conflict_nodes))
         )
-        colors = available_colors(graph, no_of_colors, individual.chromosome, node)
-        color = random_choice(colors) if len(colors) > 0 else random_randint(0, no_of_colors - 1)
+        current_color = individual[node]
+        colors = [color for color in available_colors(graph, no_of_colors, individual.chromosome, node) if color != current_color]
+        if colors:
+            color = random_choice(colors)
+        else:
+            alternative_colors = [color for color in range(no_of_colors) if color != current_color]
+            if not alternative_colors:
+                return individual, []
+            color = random_choice(alternative_colors)
 
         mutated_individual = individual.replace_unit(node, color)
         return mutated_individual, [node]

@@ -107,21 +107,28 @@ def subgraph_adjacency(
     vertices, edges = map(set, [vertices, edges])
 
     nodes = []
+    seen_nodes = set()
     adj_list = {}
 
     for v in vertices:
         context.check_must_abort()
-        nodes.append(v.id)
+        if v.id not in seen_nodes:
+            seen_nodes.add(v.id)
+            nodes.append(v.id)
 
     for e in edges:
         context.check_must_abort()
         weight = e.properties.get(edge_property, 1)
-        if e.from_vertex.id not in nodes:
-            nodes.append(e.from_vertex.id)
-        if e.to_vertex.id not in nodes:
-            nodes.append(e.to_vertex.id)
-        adj_list.setdefault(e.from_vertex.id, []).append((e.to_vertex.id, weight))
-        adj_list.setdefault(e.to_vertex.id, []).append((e.from_vertex.id, weight))
+        from_id = e.from_vertex.id
+        to_id = e.to_vertex.id
+        if from_id not in seen_nodes:
+            seen_nodes.add(from_id)
+            nodes.append(from_id)
+        if to_id not in seen_nodes:
+            seen_nodes.add(to_id)
+            nodes.append(to_id)
+        adj_list.setdefault(from_id, []).append((to_id, weight))
+        adj_list.setdefault(to_id, []).append((from_id, weight))
 
     adjacency = (nodes, adj_list)
     return adjacency

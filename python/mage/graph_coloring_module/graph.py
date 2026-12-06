@@ -48,6 +48,8 @@ class Graph:
                     raise TypeError(f"edge weight for {label!r} -> {neighbor[0]!r} must be numeric")
                 if not math_isfinite(weight):
                     raise ValueError(f"edge weight for {label!r} -> {neighbor[0]!r} must be finite")
+                if neighbor_index == node_index:
+                    continue
                 self.internal_neighbors.append(neighbor_index)
                 self.weights.append(float(weight))
             self.neighbors_positions.append(len(self.internal_neighbors))
@@ -61,10 +63,15 @@ class Graph:
         """Returns the number of nodes in the graph."""
         return self.nodes_count
 
-    def __getitem__(self, node: int) -> list[int]:
-        """Returns an iterator over neighbors of the given node."""
+    def validate_node_index(self, node: int) -> int:
+        """Validates that node is an integer index within this graph."""
         if not isinstance(node, int) or isinstance(node, bool) or not 0 <= node < self.nodes_count:
             raise IndexError(f"graph node index out of range: {node}")
+        return node
+
+    def __getitem__(self, node: int) -> list[int]:
+        """Returns an iterator over neighbors of the given node."""
+        self.validate_node_index(node)
         start = self.neighbors_positions[node - 1] if node != 0 else 0
         end = self.neighbors_positions[node]
         computed_return_value = self.internal_neighbors[start:end]
@@ -92,6 +99,7 @@ class Graph:
 
     def weighted_neighbors(self, node: int) -> list[tuple[int, float]]:
         """Returns an iterator over neighbor and weight tuples of the node."""
+        self.validate_node_index(node)
         start = self.neighbors_positions[node - 1] if node != 0 else 0
         end = self.neighbors_positions[node]
         computed_return_value = self.neighbor_weight_tuples(start, end)
@@ -99,6 +107,7 @@ class Graph:
 
     def weight(self, node_1: int, node_2: int) -> float:
         """Returns the weight between the two given nodes."""
+        self.validate_node_index(node_2)
         weighted_neighs = self.weighted_neighbors(node_1)
         for node, weight in weighted_neighs:
             if node == node_2:
@@ -107,6 +116,7 @@ class Graph:
 
     def degree(self, node: int) -> int:
         """Returns the degree of the given node."""
+        self.validate_node_index(node)
         start = self.neighbors_positions[node - 1] if node != 0 else 0
         end = self.neighbors_positions[node]
         computed_return_value = end - start
@@ -114,6 +124,7 @@ class Graph:
 
     def label(self, node: int) -> object:
         """Returns the node label."""
+        self.validate_node_index(node)
         computed_return_value = self.indices_to_labels[node]
         return computed_return_value
 

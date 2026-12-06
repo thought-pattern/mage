@@ -100,8 +100,8 @@ class MemgraphIgraph(igraph_Graph):
         n_iterations,
         beta=0.01,
         objective_function="CPM",
-        initial_membership=False,
-        node_weights=False,
+        initial_membership=None,
+        node_weights=None,
     ) -> list[tuple[object, int]]:
         parameters = {
             "resolution": resolution_parameter,
@@ -110,9 +110,16 @@ class MemgraphIgraph(igraph_Graph):
             "beta": beta,
         }
         parameters.update(self.edge_attribute_option("weights", weights))
-        if initial_membership:
+        vertex_count = self.vcount()
+        if initial_membership is not None:
+            if len(initial_membership) != vertex_count:
+                raise ValueError(
+                    f"initial_membership length ({len(initial_membership)}) must match number of vertices ({vertex_count})."
+                )
             parameters["initial_membership"] = initial_membership
-        if node_weights:
+        if node_weights is not None:
+            if len(node_weights) != vertex_count:
+                raise ValueError(f"node_weights length ({len(node_weights)}) must match number of vertices ({vertex_count}).")
             parameters["node_weights"] = node_weights
         communities = super().community_leiden(**parameters)
         computed_return_value = [(self.get_vertex_by_id(member), i) for i, members in enumerate(communities) for member in members]

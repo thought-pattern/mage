@@ -152,7 +152,7 @@ class TGNLayerGraphSumEmbedding(TGNLayer):
                 mapped_row.append(mapped_node)
             # a row lists only sampled neighbors and may be empty; integer dtype keeps an empty row a valid index
             mapped_rows.append(np_array(mapped_row, dtype=int))
-        out = torch_zeros(len(nodes), self.embedding_dimension, device=self.device)
+        out = features.new_zeros((len(nodes), self.embedding_dimension))
 
         # row represents list of indexes of "current neighbors" of edge_features on i-th index
         for i, row in enumerate(mapped_rows):
@@ -295,7 +295,7 @@ class TGNLayerGraphAttentionEmbedding(TGNLayer):
             )
             query = query_concat.unsqueeze(1)
 
-            attn_out = torch_zeros(len(curr_mapped_nodes), self.query_dim, device=self.device)
+            attn_out = query.new_zeros((len(curr_mapped_nodes), self.query_dim))
             if bool(has_neighbors.any()):
                 active_attn, _ = self.multi_head_attentions[k](
                     query=query[has_neighbors],
@@ -330,9 +330,9 @@ class TGNLayerGraphAttentionEmbedding(TGNLayer):
                 mapped_row.append(mapped_node)
             mapped_rows.append(np_array(mapped_row, dtype=int))
 
-        out = torch_zeros(len(nodes), self.num_neighbors, self.key_dim, device=self.device)
-        padding_mask = torch_ones(len(nodes), self.num_neighbors, dtype=torch_bool, device=self.device)
-        has_neighbors = torch_zeros(len(nodes), dtype=torch_bool, device=self.device)
+        out = features.new_zeros((len(nodes), self.num_neighbors, self.key_dim))
+        padding_mask = torch_ones(len(nodes), self.num_neighbors, dtype=torch_bool, device=features.device)
+        has_neighbors = torch_zeros(len(nodes), dtype=torch_bool, device=features.device)
 
         for i, row in enumerate(mapped_rows):
             neighbor_count = len(row)

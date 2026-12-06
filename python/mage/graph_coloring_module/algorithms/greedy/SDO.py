@@ -42,8 +42,9 @@ class SDO(Algorithm):
         saturation_degrees = [0 for _ in graph.nodes]
         chromosome = [-1 for _ in graph.nodes]
 
-        while not all(processed):
-            current_node = self.get_non_processed_node(processed)
+        for current_node in graph.nodes:
+            if processed[current_node]:
+                continue
             sorted_nodes = PriorityQueue()
             sorted_nodes.put((-1 * saturation_degrees[current_node], current_node))
 

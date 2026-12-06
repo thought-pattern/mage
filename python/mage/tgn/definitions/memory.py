@@ -34,14 +34,15 @@ class Memory:
         return False
 
     def get_node_memory(self, node: int) -> torch_Tensor:
-        default_memory = torch_zeros(
-            self.memory_dimension,
-            dtype=torch_float32,
-            device=self.device,
-            requires_grad=True,
-        )
-        node_memory = self.memory_container.get(node, default_memory)
-        self.memory_container[node] = node_memory
+        node_memory = self.memory_container.get(node)
+        if node_memory is None:
+            node_memory = torch_zeros(
+                self.memory_dimension,
+                dtype=torch_float32,
+                device=self.device,
+                requires_grad=True,
+            )
+            self.memory_container[node] = node_memory
         return node_memory
 
     def set_node_memory(self, node: int, node_memory: torch_Tensor) -> torch_Tensor:
@@ -50,9 +51,10 @@ class Memory:
 
     def get_last_node_update(self, node: int) -> torch_Tensor:
         # last-update times are exact integer timestamps, so they are kept in float64 rather than the model's float32
-        default_update = torch_zeros(1, dtype=torch_float64, device=self.device, requires_grad=True)
-        last_update = self.last_node_update.get(node, default_update)
-        self.last_node_update[node] = last_update
+        last_update = self.last_node_update.get(node)
+        if last_update is None:
+            last_update = torch_zeros(1, dtype=torch_float64, device=self.device, requires_grad=True)
+            self.last_node_update[node] = last_update
         return last_update
 
     def set_last_node_update(self, node: int, last_update: torch_Tensor) -> torch_Tensor:

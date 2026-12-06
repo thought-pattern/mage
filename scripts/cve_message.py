@@ -83,12 +83,15 @@ def summarize_cves(cves: list[dict]) -> tuple[dict, str]:
 
     """
 
+    keys = ["UNKNOWN", "NEGLIGIBLE", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
+    known_keys = set(keys)
     summary = {}
     for cve in cves:
-        severity = cve.get("severity", "").upper()
+        raw_severity = cve.get("severity", "")
+        severity = raw_severity.strip().upper() if isinstance(raw_severity, str) else ""
+        if severity not in known_keys:
+            severity = "UNKNOWN"
         summary[severity] = summary.get(severity, 0) + 1
-
-    keys = ["UNKNOWN", "NEGLIGIBLE", "LOW", "MEDIUM", "HIGH", "CRITICAL"]
     emojis = [
         ":interrobang:",
         ":grinning_face_with_star_eyes:" * 2,

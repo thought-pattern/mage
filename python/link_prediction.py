@@ -31,6 +31,7 @@ from torch import (
     device as torch_device,
     equal as torch_equal,
     float32 as torch_float32,
+    isfinite as torch_isfinite,
     isin as torch_isin,
     load as torch_load,
     nn as torch_nn,
@@ -217,6 +218,8 @@ def set_model_parameters(parameters: mgp_Map) -> mgp_Record:
         value = candidate.get(key, [])
         if isinstance(value, tuple):
             candidate[key] = list(value)
+    # Canonicalize metric names to the lowercase form validation admits and training consumes.
+    candidate[Parameters.METRICS.value] = [metric.lower() for metric in candidate.get(Parameters.METRICS.value, [])]
 
     validate_effective_parameters(candidate)
 
@@ -765,9 +768,19 @@ def admit_node_features(features: object, vertex_id: int, node_features_property
         raise ValueError(f"Vertex {vertex_id} property {node_features_property!r} must be a non-empty list of numbers. ")
     admitted: list[float] = []
     for value in values:
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             raise ValueError(f"Vertex {vertex_id} property {node_features_property!r} holds a non-numeric or non-finite value. ")
-        admitted.append(float(value))
+        try:
+            numeric_value = float(value)
+        except OverflowError as err:
+            raise ValueError(
+                f"Vertex {vertex_id} property {node_features_property!r} holds a non-numeric or non-finite value. "
+            ) from err
+        if not isfinite(numeric_value):
+            raise ValueError(f"Vertex {vertex_id} property {node_features_property!r} holds a non-numeric or non-finite value. ")
+        admitted.append(numeric_value)
+    if not bool(torch_isfinite(torch_tensor(admitted, dtype=torch_float32)).all()):
+        raise ValueError(f"Vertex {vertex_id} property {node_features_property!r} holds a value that overflows float32 precision. ")
     return admitted
 
 
@@ -1217,6 +1230,7 @@ def validate_user_parameters(parameters: mgp_Map) -> bool:
         type_checker(metrics, "metrics must be an iterable object. ", tuple)
 
         for metric in metrics:
+            type_checker(metric, "metric name must be a string. ", str)
             if metric.lower() not in Metrics:
                 raise ValueError("Metric name " + metric + " is not supported!")
 

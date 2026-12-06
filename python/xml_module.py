@@ -147,7 +147,7 @@ def parse(xml_input: str, simple: bool = False, path: str = "") -> mgp_Map:
 
 
 def check_url(url):
-    if not url.endswith(".xml"):
+    if not urlsplit(url).path.lower().endswith(".xml"):
         raise ValueError("File must be xml!")
     return False
 

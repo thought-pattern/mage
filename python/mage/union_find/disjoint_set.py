@@ -38,6 +38,17 @@ class DisjointSet:
         self.nodes = {node_id: Node(parent_id=node_id, rank=INITIAL_RANK) for node_id in node_ids}
         return False
 
+    def get_node(self, node_id: int) -> Node:
+        """
+        Validates node_id as a non-Boolean integer and returns its registered Node.
+        """
+        if isinstance(node_id, bool) or not isinstance(node_id, int):
+            raise TypeError("node_id must be an integer")
+        node = self.nodes.get(node_id, False)
+        if not isinstance(node, Node):
+            raise KeyError(f"unknown union-find node {node_id}")
+        return node
+
     def parent(self, node_id: int) -> int:
         """
         Returns given node's parent's ID.
@@ -45,10 +56,7 @@ class DisjointSet:
         :param node_id: Node ID
         :type node_id: int
         """
-        node = self.nodes.get(node_id, False)
-        if not isinstance(node, Node):
-            raise KeyError(f"unknown union-find node {node_id}")
-        return node.parent
+        return self.get_node(node_id).parent
 
     def grandparent(self, node_id: int) -> int:
         """
@@ -67,10 +75,7 @@ class DisjointSet:
         :param node_id: Node ID
         :type node_id: int
         """
-        node = self.nodes.get(node_id, False)
-        if not isinstance(node, Node):
-            raise KeyError(f"unknown union-find node {node_id}")
-        return node.rank
+        return self.get_node(node_id).rank
 
     def find(self, node_id: int) -> int:
         """
@@ -82,9 +87,7 @@ class DisjointSet:
         :type node_id: int
         """
         while node_id != self.parent(node_id):
-            node = self.nodes.get(node_id, False)
-            if not isinstance(node, Node):
-                raise KeyError(f"unknown union-find node {node_id}")
+            node = self.get_node(node_id)
             node.parent = self.grandparent(node_id)
             node_id = self.parent(node_id)
 

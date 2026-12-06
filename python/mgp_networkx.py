@@ -37,10 +37,10 @@ class MemgraphAdjlistOuterDict(collections_abc.Mapping):
         return computed_return_value
 
     def __contains__(self, key):
-        if not isinstance(key, mgp_Vertex):
-            raise TypeError
-        computed_return_value = key in self.internal_ctx.graph.vertices
-        return computed_return_value
+        if isinstance(key, mgp_Vertex):
+            return key in self.internal_ctx.graph.vertices
+        hash(key)
+        return False
 
 
 class MemgraphAdjlistInnerDict(collections_abc.Mapping):
@@ -78,10 +78,10 @@ class MemgraphAdjlistInnerDict(collections_abc.Mapping):
         return computed_return_value
 
     def __contains__(self, key):
-        if not isinstance(key, mgp_Vertex):
-            raise TypeError
-        computed_return_value = key in self.get_neighbors()
-        return computed_return_value
+        if isinstance(key, mgp_Vertex):
+            return key in self.get_neighbors()
+        hash(key)
+        return False
 
     def get_neighbors(self):
         if not self.internal_neighbors:
@@ -135,10 +135,10 @@ class MemgraphEdgeKeyDict(collections_abc.Mapping):
         return computed_return_value
 
     def __contains__(self, key):
-        if not isinstance(key, mgp_Edge):
-            raise TypeError
-        computed_return_value = key in self.get_edges()
-        return computed_return_value
+        if isinstance(key, mgp_Edge):
+            return key in self.get_edges()
+        hash(key)
+        return False
 
     def get_edges(self):
         if not self.internal_edges:
@@ -222,10 +222,10 @@ class MemgraphNodeDict(collections_abc.Mapping):
         # self._node's (i.e. the dictionary produced by node_dict_factory)
         # __contains__ to raise a TypeError when indexing with something weird,
         # e.g. with sets. This is the behavior of dict.
-        if not isinstance(key, mgp_Vertex):
-            raise TypeError
-        computed_return_value = key in self.internal_ctx.graph.vertices
-        return computed_return_value
+        if isinstance(key, mgp_Vertex):
+            return key in self.internal_ctx.graph.vertices
+        hash(key)
+        return False
 
 
 class MemgraphDiGraphBase:
@@ -337,7 +337,7 @@ class PropertiesDictionary(collections_abc.Mapping):
         return self.internal_len
 
     def __contains__(self, vertex):
-        if not isinstance(vertex, mgp_Vertex):
-            raise TypeError
-        computed_return_value = self.internal_prop in vertex.properties
-        return computed_return_value
+        if isinstance(vertex, mgp_Vertex):
+            return self.internal_prop in vertex.properties
+        hash(vertex)
+        return False

@@ -454,6 +454,31 @@ def resolve_remote_model(model_name):
     return model, provider, default_api_base
 
 
+def order_chunk_embeddings(data: list, expected_count: int) -> list:
+    """Validate and order one remote embedding chunk against expected_count inputs."""
+    if len(data) != expected_count:
+        raise ValueError(f"Embedding provider returned {len(data)} vectors for {expected_count} inputs")
+    if not data:
+        return []
+
+    indices = [item.get("index") if isinstance(item, dict) else getattr(item, "index", None) for item in data]
+    if all(idx is None for idx in indices):
+        return [item["embedding"] for item in data]
+    if any(idx is None for idx in indices):
+        raise ValueError("Embedding provider returned a mixture of indexed and unindexed items")
+
+    ordered: list = [None] * expected_count
+    seen: set[int] = set()
+    for item, idx in zip(data, indices):
+        if isinstance(idx, bool) or not isinstance(idx, int) or idx < 0 or idx >= expected_count:
+            raise ValueError(f"Embedding provider returned invalid index {idx!r} for chunk of size {expected_count}")
+        if idx in seen:
+            raise ValueError(f"Embedding provider returned duplicate index {idx} for chunk of size {expected_count}")
+        seen.add(idx)
+        ordered[idx] = item["embedding"]
+    return ordered
+
+
 def remote_compute(
     input_items: mgp.Any,
     cfg: mgp.Map,
@@ -506,19 +531,7 @@ def remote_compute(
 
     def _call(chunk_texts):
         data = response_data(embed(input=chunk_texts, **base_kwargs))
-        # Defensive: count mismatch silently truncates the vertex write-back loop;
-        # out-of-order responses misalign embeddings to inputs. OpenAI's schema
-        # exposes an `index` field for exactly this reason — sort by it when
-        # every item has one, otherwise fall back to provider order.
-        if len(data) != len(chunk_texts):
-            raise ValueError(f"Embedding provider returned {len(data)} vectors for {len(chunk_texts)} inputs")
-
-        def _idx(item):
-            return item.get("index") if isinstance(item, dict) else getattr(item, "index", None)
-
-        if data and all(_idx(d) is not None for d in data):
-            data = sorted(data, key=lambda item: _idx(item) or 0)
-        return [d["embedding"] for d in data]
+        return order_chunk_embeddings(data, len(chunk_texts))
 
     results: list = [None] * len(chunks)
     ex = ThreadPoolExecutor(max_workers=cfg["concurrency"])
@@ -546,7 +559,7 @@ def remote_compute(
         flat = (arr / np.where(norms == 0.0, 1.0, norms)).tolist()
 
     if vertex_input:
-        for v, e in zip(input_items, flat):
+        for v, e in zip(input_items, flat, strict=True):
             v.properties[cfg["embedding_property"]] = e
 
     logger.info(f"Processed {n} items via LiteLLM provider '{provider}' (model={cfg['model_name']}).")

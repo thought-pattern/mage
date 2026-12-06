@@ -135,7 +135,7 @@ def get_networkx_ground_truth(G: nx_DiGraph):
     authorities_by_name = {id_to_name.get(k, ""): v for k, v in authorities.items()}
 
     # Katz Centrality; an empty baseline records that NetworkX did not converge, and test_katz_centrality then
-    # skips the value comparison.
+    # reports the comparison as skipped.
     try:
         katz = nx_katz_centrality(G, alpha=0.1, beta=1.0, max_iter=100, tol=1e-6, normalized=False)
         katz_by_name = {id_to_name.get(k, ""): v for k, v in katz.items()}
@@ -169,14 +169,17 @@ def get_networkx_ground_truth(G: nx_DiGraph):
 
 def values_match(expected: float, actual: float, name: str = "") -> tuple[bool, str]:
     """Check if two values match within tolerance."""
-    if abs(expected) < ABS_TOLERANCE and abs(actual) < ABS_TOLERANCE:
-        return True, ""
-
     if abs(expected) < ABS_TOLERANCE:
-        diff = abs(actual)
-    else:
-        diff = abs(actual - expected) / abs(expected)
+        abs_diff = abs(actual - expected)
+        if abs_diff <= ABS_TOLERANCE:
+            return True, ""
+        computed_return_value = (
+            False,
+            f"{name}: expected {expected:.6f}, got {actual:.6f} (abs diff: {abs_diff:.6g}, abs tol: {ABS_TOLERANCE})",
+        )
+        return computed_return_value
 
+    diff = abs(actual - expected) / abs(expected)
     if diff <= TOLERANCE:
         return True, ""
     computed_return_value = (
@@ -669,7 +672,7 @@ def test_leiden(session, ground_truth: dict) -> bool:
         return False
 
 
-def test_katz_centrality(session, ground_truth: dict) -> bool:
+def test_katz_centrality(session, ground_truth: dict) -> bool | None:
     """Test Katz Centrality algorithm."""
     print("\n--- Testing Katz Centrality ---")
     try:
@@ -697,7 +700,7 @@ def test_katz_centrality(session, ground_truth: dict) -> bool:
             print("  ⚠ NetworkX Katz did not converge, skipping value comparison")
             for r in records:
                 print(f"    {r.get('name', '')}: {r.get('katz', False):.6f}")
-            return True
+            return None
 
         expected = require_baseline_scores(ground_truth, "katz")
         all_match = True
@@ -788,7 +791,10 @@ def main():
     print(f"  NetworkX graph: {G.number_of_nodes()} nodes, {G.number_of_edges()} edges")
 
     ground_truth = get_networkx_ground_truth(G)
-    print("  ✓ Ground truth computed for all algorithms")
+    if ground_truth.get("katz"):
+        print("  ✓ Ground truth computed for all algorithms")
+    else:
+        print("  ⚠ Ground truth computed (NetworkX Katz did not converge)")
 
     # Show expected values
     print("\n  Expected PageRank (top 3):")
@@ -842,20 +848,31 @@ def run_validation(driver, ground_truth: dict) -> bool:
     print("TEST SUMMARY")
     print("=" * 60)
 
-    passed = sum(1 for v in results.values() if v)
-    failed = sum(1 for v in results.values() if not v)
+    passed = sum(1 for v in results.values() if v is True)
+    skipped = sum(1 for v in results.values() if v is None)
+    failed = sum(1 for v in results.values() if v is False)
 
     for name, result in results.items():
-        status = "✓ PASS" if result else "✗ FAIL"
+        if result is True:
+            status = "✓ PASS"
+        elif result is None:
+            status = "⚠ SKIP"
+        else:
+            status = "✗ FAIL"
         print(f"  {status}: {name}")
 
-    print(f"\nTotal: {passed} passed, {failed} failed")
+    print(f"\nTotal: {passed} passed, {skipped} skipped, {failed} failed")
     print(f"Tolerance: {TOLERANCE:.0%} relative, {ABS_TOLERANCE} absolute")
 
-    all_passed = failed == 0
-    if all_passed:
+    all_matched = failed == 0 and skipped == 0
+    if all_matched:
         print("\n✓ All cuGraph algorithms match NetworkX ground truth!")
-    return all_passed
+    elif failed == 0:
+        print(
+            f"\n⚠ {skipped} algorithm comparison(s) were skipped; "
+            "not all algorithms were verified against NetworkX ground truth."
+        )
+    return all_matched
 
 
 if __name__ == "__main__":

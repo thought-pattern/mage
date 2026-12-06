@@ -123,6 +123,8 @@ class QA(ParallelAlgorithm):
             individual = population[index]
             population_error_old = error.population_err(graph, population, parameters)
             new_individual, diff_nodes = mutation.mutate(graph, individual, parameters)
+            if not diff_nodes:
+                continue
             delta_individual_error = error.individual_err(graph, new_individual) - error.individual_err(graph, individual)
             population.set_individual(index, new_individual, diff_nodes)
             population_error_new = error.population_err(graph, population, parameters)

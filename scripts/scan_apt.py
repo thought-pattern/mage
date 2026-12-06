@@ -93,41 +93,49 @@ def get_package_vendor_pairs(cve_db: CVEDB, packages: list[dict]) -> list[dict]:
     return computed_return_value
 
 
-def combine_vendor_product_version(packages: list[dict], pairs: list[dict]) -> list[tuple[str]]:
+def combine_vendor_product_version(
+    packages: list[dict], pairs: list[dict]
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
     """
-    create the full list of vendor, product and version for each package
+    Create the full list of vendor, product and version tuples for matched packages,
+    along with the identities of installed packages excluded for lack of a vendor mapping.
 
     Inputs
     ======
-    packages: List[str]
+    packages: List[dict]
       list of installed packages
-    pairs: List[str]
+    pairs: List[dict]
       list of vendor/product dicts
 
     Returns
     =======
-    out: List[Tuple[str]]
-        list of tuples (vendor, product, version)
+    Tuple[List[Tuple[str, str, str]], List[Tuple[str, str]]]
+        (matched (vendor, product, version) rows, unmatched (product, version) identities)
     """
-    prod_vends = {}
+    prod_vends: dict[str, list[str]] = {}
     for pair in pairs:
-        prod = pair.get("product", False)
-        vend = pair.get("vendor", False)
-        if prod not in prod_vends:
-            prod_vends[prod] = []
-        prod_vends.get(prod, []).append(vend)
+        prod = pair.get("product", "")
+        vend = pair.get("vendor", "")
+        if not isinstance(prod, str) or not prod or not isinstance(vend, str) or not vend:
+            continue
+        vends = prod_vends.setdefault(prod, [])
+        if vend not in vends:
+            vends.append(vend)
 
     out = []
+    unmatched = []
     for package in packages:
         prod = package.get("name", "")
         ver = package.get("version", "")
 
-        if prod in prod_vends:
-            vends = prod_vends.get(prod, [])
+        vends = prod_vends.get(prod, []) if prod else []
+        if vends:
             for vend in vends:
                 out.append((vend, prod, ver))
+        else:
+            unmatched.append((prod, ver))
 
-    return out
+    return out, unmatched
 
 
 def save_apt_package_csv(packages):
@@ -176,6 +184,30 @@ def run_scan() -> bool:
     return False
 
 
+def report_package_coverage(
+    packages: list[dict],
+    package_info: list[tuple[str, str, str]],
+    unmatched_packages: list[tuple[str, str]],
+) -> None:
+    """Report installed-package lookup coverage and any packages excluded for lack of a vendor mapping."""
+    total_packages = len(packages)
+    matched_packages = total_packages - len(unmatched_packages)
+    if unmatched_packages:
+        print(
+            f"APT vendor lookup coverage: incomplete ({matched_packages}/{total_packages} installed packages matched; "
+            f"{len(unmatched_packages)} unclassified packages excluded; {len(package_info)} vendor/product/version rows)."
+        )
+        unmatched_labels = ", ".join(
+            f"{name}=={version}" if version else (name or "<unnamed>") for name, version in unmatched_packages
+        )
+        print(f"Unclassified APT packages without vendor mapping: {unmatched_labels}")
+    else:
+        print(
+            f"APT vendor lookup coverage: complete ({matched_packages}/{total_packages} installed packages matched; "
+            f"{len(package_info)} vendor/product/version rows)."
+        )
+
+
 def main(container):
     """
     Scan container packages for CVEs
@@ -189,9 +221,14 @@ def main(container):
 
     packages = get_apt_packages(container)
     pairs = get_package_vendor_pairs(cve_db, packages)
-    package_info = combine_vendor_product_version(packages, pairs)
+    package_info, unmatched_packages = combine_vendor_product_version(packages, pairs)
     save_apt_package_csv(package_info)
-    print(f"Checking {len(package_info)} packages with cve-bin-tool...")
+    report_package_coverage(packages, package_info, unmatched_packages)
+    matched_packages = len(packages) - len(unmatched_packages)
+    print(
+        f"Checking {len(package_info)} vendor/product/version rows covering "
+        f"{matched_packages}/{len(packages)} installed packages with cve-bin-tool..."
+    )
     run_scan()
     del cve_db
     return False

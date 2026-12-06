@@ -48,6 +48,7 @@ CYPHER_IMPORT_CONFIG_TYPES = {
     "database": str,
     "db": str,
     "startLine": int,
+    "startStatement": int,
 }
 
 # GraphML boolean data: the XML Schema lexical forms plus the exporter's str(bool) spelling.
@@ -271,6 +272,7 @@ def admit_cypher_import_config(config: mgp_Map, ctx: object = None) -> dict:
         "encrypted": MG_ENCRYPTED,
         "database": "",
         "startLine": 1,
+        "startStatement": 1,
     }
     for key, value in raw_cfg.items():
         if key not in CYPHER_IMPORT_CONFIG_TYPES:
@@ -293,6 +295,10 @@ def admit_cypher_import_config(config: mgp_Map, ctx: object = None) -> dict:
         raise ValueError(f"Cypher import config 'port' must be a TCP port, received {settings.get('port', 0)!r}.")
     if settings.get("startLine", 1) < 1:
         raise ValueError(f"Cypher import config 'startLine' must be at least 1, received {settings.get('startLine', 1)!r}.")
+    if settings.get("startStatement", 1) < 1:
+        raise ValueError(
+            f"Cypher import config 'startStatement' must be at least 1, received {settings.get('startStatement', 1)!r}."
+        )
     return settings
 
 
@@ -304,7 +310,8 @@ def cypher(ctx: mgp_ProcCtx, path: str, config: mgp_Map = DEFAULT_CYPHER_IMPORT_
     A procedure cannot run Cypher inside its calling transaction, so the statements run on a separate Bolt connection
     to the configured target and each commits on its own (index, constraint and trigger statements cannot share a
     transaction with data). The calling transaction does not own or roll back those writes. If a statement fails, the
-    error reports how many statements were committed and the line to resume from; the connection is always closed.
+    error reports how many statements were committed and the 1-based statement index to resume from; the connection is
+    always closed.
 
     Parameters
     ----------
@@ -313,7 +320,8 @@ def cypher(ctx: mgp_ProcCtx, path: str, config: mgp_Map = DEFAULT_CYPHER_IMPORT_
     config : Map
         host, port, username, password, encrypted, database: the receiving Memgraph instance and optional database;
             omitted keys use GQLAlchemy's MG_HOST/MG_PORT/MG_USERNAME/MG_PASSWORD/MG_ENCRYPT environment configuration.
-        startLine (int) = 1: first statement start line to execute, for resuming after a reported failure.
+        startLine (int) = 1: first statement start line to execute.
+        startStatement (int) = 1: first 1-based statement index to execute, for resuming unambiguously after a failure.
     """
     if config is DEFAULT_CYPHER_IMPORT_CONFIG:
         config = DEFAULT_CYPHER_IMPORT_CONFIG.copy()
@@ -321,6 +329,7 @@ def cypher(ctx: mgp_ProcCtx, path: str, config: mgp_Map = DEFAULT_CYPHER_IMPORT_
     target = f"{settings.get('host', '')}:{settings.get('port', 0)}"
     database = settings.get("database", "")
     start_line = settings.get("startLine", 1)
+    start_statement = settings.get("startStatement", 1)
 
     try:
         with open(path, "r", encoding="utf-8") as file:
@@ -351,8 +360,8 @@ def cypher(ctx: mgp_ProcCtx, path: str, config: mgp_Map = DEFAULT_CYPHER_IMPORT_
                 cursor.fetchall()
             except mgclient_Error as err:
                 raise RuntimeError(f"Cypher import could not select database {database!r} on {target}: {err}") from err
-        for line_number, statement in statements:
-            if line_number < start_line:
+        for statement_index, (line_number, statement) in enumerate(statements, start=1):
+            if statement_index < start_statement or line_number < start_line:
                 continue
             ctx.check_must_abort()
             cursor = connection.cursor()
@@ -361,9 +370,9 @@ def cypher(ctx: mgp_ProcCtx, path: str, config: mgp_Map = DEFAULT_CYPHER_IMPORT_
                 cursor.fetchall()
             except mgclient_Error as err:
                 raise RuntimeError(
-                    f"Cypher import into {target} failed at line {line_number}: {err}. {committed} statement(s) from line "
-                    f"{start_line} were already committed and remain; fix the statement and rerun with config "
-                    f"{{startLine: {line_number}}} to resume."
+                    f"Cypher import into {target} failed at statement {statement_index} (line {line_number}): {err}. "
+                    f"{committed} statement(s) were already committed and remain; fix the statement and rerun with "
+                    f"config {{startStatement: {statement_index}}} to resume."
                 ) from err
             committed += 1
     finally:

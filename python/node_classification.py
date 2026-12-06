@@ -173,6 +173,7 @@ DEFAULT_VALUES = {
 }
 
 model: mgp_Any = False
+active_model_metadata: dict = {}
 current_values: dict = deepcopy(DEFAULT_VALUES)
 logged_data: mgp_List = []
 checkpoint_sequence: int = 0
@@ -444,11 +445,20 @@ def fetch_saved_models():
     return model_saving_folder, models
 
 
+def model_metadata_snapshot(values: dict) -> dict:
+    """Return an independent copy of the active model's task metadata and device."""
+    metadata = {key: deepcopy(values.get(key, default)) for key, default in CHECKPOINT_TASK_FIELDS.items()}
+    metadata[OtherParams.DEVICE_TYPE] = values.get(OtherParams.DEVICE_TYPE, "cpu")
+    metadata[DataParams.SPLIT_RATIO] = values.get(DataParams.SPLIT_RATIO, DEFAULT_VALUES[DataParams.SPLIT_RATIO])
+    return metadata
+
+
 def save_model_to_folder() -> str:
     """Atomically write a new checkpoint before pruning older checkpoints beyond max_models_to_keep."""
     global checkpoint_sequence
     model_saving_folder = declare_saving_paths(current_values)
-    layer_type = current_values.get(ModelParams.LAYER_TYPE, "GATJK")
+    metadata = active_model_metadata if active_model_metadata else current_values
+    layer_type = metadata.get(ModelParams.LAYER_TYPE, "GATJK")
 
     while True:
         checkpoint_sequence += 1
@@ -458,7 +468,7 @@ def save_model_to_folder() -> str:
         if not os_path.exists(path_to_saved_model):
             break
 
-    checkpoint = {key: deepcopy(current_values.get(key, default)) for key, default in CHECKPOINT_TASK_FIELDS.items()}
+    checkpoint = {key: deepcopy(metadata.get(key, default)) for key, default in CHECKPOINT_TASK_FIELDS.items()}
     checkpoint[CHECKPOINT_STATE_DICT] = model.state_dict()
 
     descriptor, temporary_path = mkstemp(dir=model_saving_folder, prefix=".checkpoint-", suffix=".tmp")
@@ -486,7 +496,7 @@ def save_model_to_folder() -> str:
 
 def train(ctx: mgp_ProcCtx, num_epochs: mgp_Nullable[int] = None) -> list:
     """Train a fresh node classifier and return this run's logged epoch metrics."""
-    global model, current_values, logged_data
+    global model, current_values, active_model_metadata, logged_data
 
     if not current_values:
         current_values = deepcopy(DEFAULT_VALUES)
@@ -511,6 +521,7 @@ def train(ctx: mgp_ProcCtx, num_epochs: mgp_Nullable[int] = None) -> list:
     candidate[TrainParams.NUM_EPOCHS] = effective_epochs
     current_values = candidate
     model = trained_model
+    active_model_metadata = model_metadata_snapshot(candidate)
     logged_data = []
 
     num_nodes_sample = current_values.get(HeteroParams.NUM_NODES_SAMPLE, 512)
@@ -632,7 +643,7 @@ save_model = mgp_read_proc(save_model)
 
 def load_model(num: int = 0) -> mgp_Record:
     """Atomically load checkpoint num (newest first across architectures) without clobbering active state on failure."""
-    global model, current_values
+    global model, current_values, active_model_metadata
 
     if not current_values:
         current_values = deepcopy(DEFAULT_VALUES)
@@ -661,6 +672,7 @@ def load_model(num: int = 0) -> mgp_Record:
 
     model = loaded_model
     current_values = candidate
+    active_model_metadata = model_metadata_snapshot(candidate)
 
     computed_return_value = mgp_Record(path=path_to_load_model, status="Model has been successfully loaded.")
     return computed_return_value
@@ -675,31 +687,30 @@ def predict(ctx: mgp_ProcCtx, vertex: mgp_Vertex) -> mgp_Record:
     if model is False or model is None:
         raise RuntimeError("Load a model before predicting.")
 
-    observed_attribute = current_values.get(HeteroParams.OBSERVED_ATTRIBUTE, "")
-    device = resolve_device(current_values.get(OtherParams.DEVICE_TYPE, "cpu"))
+    metadata = active_model_metadata if active_model_metadata else current_values
+    observed_attribute = metadata.get(HeteroParams.OBSERVED_ATTRIBUTE, "")
+    device = resolve_device(metadata.get(OtherParams.DEVICE_TYPE, "cpu"))
     nodes = list(iter(ctx.graph.vertices))
     if not nodes:
         raise ValueError("Graph is empty.")
     data, _, _, inv_reindexing, _, _ = extract_from_database(
         nodes,
-        current_values.get(DataParams.SPLIT_RATIO, 0.8),
-        current_values.get(HeteroParams.FEATURES_NAME, "features"),
-        current_values.get(HeteroParams.CLASS_NAME, "class"),
+        metadata.get(DataParams.SPLIT_RATIO, 0.8),
+        metadata.get(HeteroParams.FEATURES_NAME, "features"),
+        metadata.get(HeteroParams.CLASS_NAME, "class"),
         device,
         observed_attribute,
     )
 
-    missing_node_types = set(current_values.get(HeteroParams.NODE_TYPES, [])) - set(data.node_types)
-    missing_edge_types = set(current_values.get(HeteroParams.EDGE_TYPES, [])) - set(data.edge_types)
+    missing_node_types = set(metadata.get(HeteroParams.NODE_TYPES, [])) - set(data.node_types)
+    missing_edge_types = set(metadata.get(HeteroParams.EDGE_TYPES, [])) - set(data.edge_types)
     if missing_node_types or missing_edge_types:
         raise ValueError(
             f"Graph lacks node types {sorted(missing_node_types)} / edge types {sorted(missing_edge_types)} the model uses."
         )
     feature_width = data[observed_attribute].x.size(dim=1)
-    if feature_width != current_values.get(ModelParams.IN_CHANNELS, 0):
-        raise ValueError(
-            f"Features have width {feature_width}; the model expects {current_values.get(ModelParams.IN_CHANNELS, 0)}."
-        )
+    if feature_width != metadata.get(ModelParams.IN_CHANNELS, 0):
+        raise ValueError(f"Features have width {feature_width}; the model expects {metadata.get(ModelParams.IN_CHANNELS, 0)}.")
 
     position = inv_reindexing.get(observed_attribute, {}).get(vertex.id, -1)
     if position < 0:
@@ -713,7 +724,7 @@ def predict(ctx: mgp_ProcCtx, vertex: mgp_Vertex) -> mgp_Record:
     pred = out.get(observed_attribute, torch_zeros((0, 0))).argmax(dim=1)
 
     predicted_index = int(pred.detach().cpu().numpy()[position])
-    inv_label_reindexing = current_values.get(HeteroParams.INV_LABEL_REINDEXING, {})
+    inv_label_reindexing = metadata.get(HeteroParams.INV_LABEL_REINDEXING, {})
     if predicted_index not in inv_label_reindexing:
         raise ValueError(f"Output column {predicted_index} has no class in the model's vocabulary.")
 
@@ -730,8 +741,9 @@ predict = mgp_read_proc(predict)
 
 def reset() -> mgp_Record:
     """Reset model, logged_data, and current_values to fresh defaults."""
-    global model, current_values, logged_data
+    global model, current_values, active_model_metadata, logged_data
     model = False
+    active_model_metadata = {}
     logged_data = []
     current_values = deepcopy(DEFAULT_VALUES)
 

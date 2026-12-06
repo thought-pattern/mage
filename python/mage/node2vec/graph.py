@@ -91,7 +91,7 @@ class GraphHolder(Graph):
                 graph-conversion boundary declares them; endpoints of edges are nodes whether declared or not.
         """
         super().__init__(is_directed)
-        self.internal_edges_weights = edges_weights
+        self.internal_edges_weights = dict(edges_weights)
         self.internal_declared_nodes = list(declared_nodes)
         self.internal_graph = {}
         self.init_graph()

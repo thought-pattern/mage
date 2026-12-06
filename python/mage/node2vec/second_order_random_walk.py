@@ -1,5 +1,7 @@
 """Utilities for second order random walk."""
 
+from math import isfinite
+
 from numpy import random as np_random
 from utils import math_functions
 
@@ -23,8 +25,14 @@ class SecondOrderRandomWalk:
             N*num_walks sampled walks, each of maximum length walk_length
 
         """
-        self.p = p
-        self.q = q
+        for param_name, param_value in (("p", p), ("q", q)):
+            if isinstance(param_value, bool) or not isinstance(param_value, (int, float)):
+                raise ValueError(f"Parameter '{param_name}' must be a finite positive number, received {param_value!r}.")
+            param_float = float(param_value)
+            if not isfinite(param_float) or param_float <= 0:
+                raise ValueError(f"Parameter '{param_name}' must be a finite positive number, received {param_value!r}.")
+        self.p = float(p)
+        self.q = float(q)
         self.num_walks = num_walks
         self.walk_length = walk_length
 

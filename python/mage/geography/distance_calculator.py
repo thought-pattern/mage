@@ -5,6 +5,7 @@ from math import (
     cos as math_cos,
     isfinite as math_isfinite,
     pi as math_pi,
+    remainder as math_remainder,
     sin as math_sin,
     sqrt as math_sqrt,
 )
@@ -43,7 +44,9 @@ def calculate_distance_between_points(start: dict[str, float], end: dict[str, fl
     phi_1 = lat_1 * pi_radians
     phi_2 = lat_2 * pi_radians
     delta_phi = (lat_2 - lat_1) * pi_radians
-    delta_lambda = (lng_2 - lng_1) * pi_radians
+    lng_1_wrapped = math_remainder(lng_1, 360.0)
+    lng_2_wrapped = math_remainder(lng_2, 360.0)
+    delta_lambda = math_remainder(lng_2_wrapped - lng_1_wrapped, 360.0) * pi_radians
 
     sin_delta_phi = math_sin(delta_phi / 2.0)
     sin_delta_lambda = math_sin(delta_lambda / 2.0)

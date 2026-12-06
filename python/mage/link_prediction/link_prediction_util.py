@@ -15,7 +15,7 @@ from tempfile import mkstemp
 from dgl import dataloading as dgl_dataloading
 from dgl.convert import heterograph as dgl_heterograph
 from dgl.heterograph import DGLGraph
-from numpy import arange as np_arange, random as np_random
+from numpy import random as np_random
 from sklearn.metrics import (
     confusion_matrix,
     roc_auc_score,
@@ -25,7 +25,6 @@ from torch import (
     arange as torch_arange,
     cat as torch_cat,
     device as torch_device,
-    from_numpy as torch_from_numpy,
     manual_seed as torch_manual_seed,
     nn as torch_nn,
     no_grad as torch_no_grad,
@@ -138,22 +137,33 @@ def preprocess(graph: DGLGraph, split_ratio: float, target_relation, device: tor
     np_random.seed(rnd_seed)
     torch_manual_seed(rnd_seed)  # set it for both cpu and cuda
 
-    # Get edge IDS
-    edge_type_u, _ = graph.edges(etype=target_relation)
-    graph_edges_len = len(edge_type_u)
-    eids = np_arange(graph_edges_len)  # get all edge ids from number of edges and create a numpy vector from it.
-    eids = np_random.permutation(eids)  # randomly permute edges
-    eids = torch_from_numpy(eids).to(device=device)
+    # Split by unique (source, destination) endpoint pair so parallel edges stay together in one supervision set.
+    edge_type_u, edge_type_v = graph.edges(etype=target_relation)
+    binding_to_eids: dict[tuple[int, int], list[int]] = {}
+    for eid, binding in enumerate(zip(edge_type_u.tolist(), edge_type_v.tolist(), strict=True)):
+        binding_to_eids.setdefault(binding, []).append(eid)
+    unique_bindings = list(binding_to_eids.keys())
+    binding_count = len(unique_bindings)
 
     # val size is 1-split_ratio specified by the user
-    val_size = int(graph_edges_len * (1 - split_ratio))
+    val_size = int(binding_count * (1 - split_ratio))
 
     # If user wants to split the dataset but it is too small, then raise a ValueError
     if split_ratio < 1.0 and val_size == 0:
         raise ValueError("Graph too small to have a validation dataset. ")
 
-    # Get training and validation edges
-    tr_eids, val_eids = eids[val_size:], eids[:val_size]
+    # Randomly permute unique endpoint pairs and assign all parallel edges of each pair to the same split
+    binding_order = np_random.permutation(binding_count)
+    val_eids = torch_tensor(
+        [eid for idx in binding_order[:val_size] for eid in binding_to_eids[unique_bindings[int(idx)]]],
+        dtype=edge_type_u.dtype,
+        device=device,
+    )
+    tr_eids = torch_tensor(
+        [eid for idx in binding_order[val_size:] for eid in binding_to_eids[unique_bindings[int(idx)]]],
+        dtype=edge_type_u.dtype,
+        device=device,
+    )
 
     # Create and masks that will be used in the batch training
     train_eid_dict, val_eid_dict = (
@@ -243,7 +253,7 @@ def epoch_metrics(metrics: list[str], statistics: dict, threshold: float, epoch:
         Metrics.EPOCH: epoch,
         Metrics.LOSS: round(statistics.get("loss_sum", 0.0) / example_count, 3),
     }
-    for metric_name in metrics:
+    for metric_name in (metric.lower() for metric in metrics):
         if metric_name == Metrics.ACCURACY:
             result[Metrics.ACCURACY] = round((tp + tn) / example_count, 3)
         elif metric_name == Metrics.AUC_SCORE:
@@ -421,9 +431,11 @@ def inner_train(
         target_etypes.append(graph.to_canonical_etype(reverse_target_relation))
 
     # Held-out bindings: every target edge whose (source, destination) pair is a validation edge, parallel edges
-    # included. They and their reverses stay out of the message graph for training and validation alike, while the
-    # validation edge IDs remain the supervision set of the validation loader.
+    # included. They and their reverses stay out of the message graph for training and validation alike, and any
+    # parallel edge of a held-out binding is also kept out of training supervision.
     edge_sources, edge_destinations = graph.edges(etype=target_etypes[0])
+    edge_sources_list = edge_sources.tolist()
+    edge_destinations_list = edge_destinations.tolist()
     validation_ids = val_eid_dict.get(target_relation, torch_zeros(0, dtype=edge_sources.dtype))
     held_out_bindings = set(
         zip(
@@ -432,14 +444,23 @@ def inner_train(
         )
     )
     held_out_ids = torch_tensor(
-        [
-            edge_id
-            for edge_id, binding in enumerate(zip(edge_sources.tolist(), edge_destinations.tolist()))
-            if binding in held_out_bindings
-        ],
+        [edge_id for edge_id, binding in enumerate(zip(edge_sources_list, edge_destinations_list)) if binding in held_out_bindings],
         dtype=edge_sources.dtype,
         device=edge_sources.device,
     )
+    train_ids = train_eid_dict.get(target_relation, torch_zeros(0, dtype=edge_sources.dtype, device=device))
+    if held_out_bindings and len(train_ids) > 0:
+        kept_train_ids = [
+            edge_id
+            for edge_id in train_ids.tolist()
+            if (edge_sources_list[edge_id], edge_destinations_list[edge_id]) not in held_out_bindings
+        ]
+        effective_train_eid_dict = {
+            **train_eid_dict,
+            target_relation: torch_tensor(kept_train_ids, dtype=train_ids.dtype, device=train_ids.device),
+        }
+    else:
+        effective_train_eid_dict = train_eid_dict
     sampler = dgl_dataloading.as_edge_prediction_sampler(
         sampler,
         negative_sampler=negative_sampler,
@@ -457,7 +478,7 @@ def inner_train(
     # Define training EdgeDataLoader
     train_dataloader = dgl_dataloading.DataLoader(
         graph,  # The graph
-        train_eid_dict,  # The edges to iterate over
+        effective_train_eid_dict,  # The edges to iterate over
         sampler,  # The neighbor sampler
         device=device,
         batch_size=batch_size,  # Batch size
@@ -485,6 +506,8 @@ def inner_train(
         -1.0,
         0,
     )  # last maximal accuracy and number of epochs it is dropping
+
+    normalized_metrics = [metric.lower() for metric in metrics]
 
     for epoch in range(1, num_epochs + 1):
         # Evaluation epoch
@@ -518,10 +541,10 @@ def inner_train(
                 accumulate_batch(training_statistics, labels, probs, loss_output.item())
         # Edit train results and evaluate on validation set
         if epoch % console_log_freq == 0 and training_statistics:
-            epoch_training_result = epoch_metrics(metrics, training_statistics, threshold, epoch)
+            epoch_training_result = epoch_metrics(normalized_metrics, training_statistics, threshold, epoch)
             training_results.append(epoch_training_result)
             # Check if training finished: require exact unrounded zero-error classification across all training examples
-            if Metrics.ACCURACY in metrics and all_examples_correct(training_statistics, threshold) and epoch > 1:
+            if Metrics.ACCURACY in normalized_metrics and all_examples_correct(training_statistics, threshold) and epoch > 1:
                 tr_finished = True
             # Evaluate on the validation set
             model.eval()
@@ -545,10 +568,10 @@ def inner_train(
                     # Add to the epoch's validation statistics
                     accumulate_batch(validation_statistics, labels, probs, loss_output.item())
             if validation_statistics:  # Because it is possible that user specified not to have a validation dataset
-                epoch_validation_result = epoch_metrics(metrics, validation_statistics, threshold, epoch)
+                epoch_validation_result = epoch_metrics(normalized_metrics, validation_statistics, threshold, epoch)
                 validation_results.append(epoch_validation_result)
                 if (
-                    Metrics.ACCURACY in metrics
+                    Metrics.ACCURACY in normalized_metrics
                 ):  # If user doesn't want to have accuracy information, it cannot be checked for patience.
                     # Patience check
                     if epoch_validation_result.get(Metrics.ACCURACY, 0.0) <= max_val_acc:

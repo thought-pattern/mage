@@ -24,8 +24,10 @@ from os import (
     remove as os_remove,
     replace as os_replace,
     stat as os_stat,
+    utime as os_utime,
 )
 from stat import S_IMODE as stat_S_IMODE
+from time import time_ns
 from uuid import uuid4
 from xml.sax.saxutils import escape as xml_escape
 
@@ -91,33 +93,52 @@ def render_to_string(render) -> str:
     return rendered
 
 
-def publish_file(path: str, render, newline: str) -> None:
+def publish_files(entries: list[tuple[str, object, str]]) -> None:
     """
-    Writes a complete export beside its destination and publishes it with one atomic rename, so a failed or interrupted
-    export never truncates or partly replaces an artifact already at that path. The staged file is flushed and fsynced
-    before the rename and the directory is fsynced after it; a staged file that is not published is removed. An existing
-    destination keeps its permission bits, and one the caller may not write is refused as before.
+    Stages every export beside its destination (render, flush, fsync, permission preservation), stamps multi-file
+    outputs with one shared nanosecond timestamp so readers can identify a matching pair, and only then atomically
+    replaces each destination and fsyncs the touched directories. Any failure before publication leaves every existing
+    destination untouched and removes all staged partial files.
     """
-    destination = os_path.realpath(path)
-    directory, name = os_path.split(destination)
-    staging_path = os_path.join(directory, f".{name}.{uuid4().hex}.partial")
-    published = False
+    staged_entries: list[tuple[str, str, str]] = []
     try:
-        if os_path.exists(destination) and not os_access(destination, os_W_OK):
-            raise PermissionError(f"Cannot write to {destination}")
-        with open(staging_path, "x", encoding="utf-8", newline=newline) as staged:
-            render(staged)
-            staged.flush()
-            os_fsync(staged.fileno())
-        if os_path.exists(destination):
-            os_chmod(staging_path, stat_S_IMODE(os_stat(destination).st_mode))
-        os_replace(staging_path, destination)
-        published = True
-        directory_fd = os_open(directory, os_O_RDONLY)
-        try:
-            os_fsync(directory_fd)
-        finally:
-            os_close(directory_fd)
+        resolved_entries = []
+        for path, render, newline in entries:
+            destination = os_path.realpath(path)
+            directory, name = os_path.split(destination)
+            if os_path.exists(destination) and not os_access(destination, os_W_OK):
+                raise PermissionError(f"Cannot write to {destination}")
+            if os_path.exists(directory) and not os_access(directory, os_W_OK):
+                raise PermissionError(f"Cannot write to directory {directory}")
+            resolved_entries.append((destination, directory, name, render, newline))
+
+        for destination, directory, name, render, newline in resolved_entries:
+            staging_path = os_path.join(directory, f".{name}.{uuid4().hex}.partial")
+            staged_entries.append((staging_path, destination, directory))
+            with open(staging_path, "x", encoding="utf-8", newline=newline) as staged:
+                render(staged)
+                staged.flush()
+                os_fsync(staged.fileno())
+            if os_path.exists(destination):
+                os_chmod(staging_path, stat_S_IMODE(os_stat(destination).st_mode))
+
+        if len(staged_entries) > 1:
+            pair_ns = time_ns()
+            for staging_path, _, _ in staged_entries:
+                os_utime(staging_path, ns=(pair_ns, pair_ns))
+
+        published_dirs = set()
+        for index, (staging_path, destination, directory) in enumerate(staged_entries):
+            os_replace(staging_path, destination)
+            staged_entries[index] = ("", destination, directory)
+            published_dirs.add(directory)
+
+        for directory in published_dirs:
+            directory_fd = os_open(directory, os_O_RDONLY)
+            try:
+                os_fsync(directory_fd)
+            finally:
+                os_close(directory_fd)
     except PermissionError as err:
         raise PermissionError(
             "You don't have permissions to write into that file. Make sure to give the necessary permissions to user memgraph."
@@ -125,8 +146,19 @@ def publish_file(path: str, render, newline: str) -> None:
     except OSError as err:
         raise OSError("Could not open or write to the file.") from err
     finally:
-        if not published and os_path.exists(staging_path):
-            os_remove(staging_path)
+        for staging_path, _, _ in staged_entries:
+            if staging_path and os_path.exists(staging_path):
+                os_remove(staging_path)
+
+
+def publish_file(path: str, render, newline: str) -> None:
+    """
+    Writes a complete export beside its destination and publishes it with one atomic rename, so a failed or interrupted
+    export never truncates or partly replaces an artifact already at that path. The staged file is flushed and fsynced
+    before the rename and the directory is fsynced after it; a staged file that is not published is removed. An existing
+    destination keeps its permission bits, and one the caller may not write is refused as before.
+    """
+    publish_files([(path, render, newline)])
 
 
 def convert_to_cypher_format(value: object) -> str:
@@ -295,47 +327,79 @@ def render_index_cypher(index: dict) -> str:
 
 
 def render_vector_index_cypher(spec: dict) -> str:
-    """Renders one SHOW VECTOR INDEX INFO row as a CREATE VECTOR [EDGE] INDEX statement."""
-    index_name = cypher_identifier(str(spec.get("index_name", "")))
+    """Renders one complete SHOW VECTOR INDEX INFO row as a CREATE VECTOR [EDGE] INDEX statement."""
+    raw_name = spec.get("index_name")
+    if not isinstance(raw_name, str) or not raw_name:
+        raise ValueError("Vector index metadata is missing 'index_name'.")
+    prop_names = cypher_property_names(spec.get("property"))
+    if len(prop_names) != 1 or not prop_names[0]:
+        raise ValueError(f"Vector index {raw_name!r} metadata is missing 'property'.")
+    raw_dimension = spec.get("dimension")
+    if isinstance(raw_dimension, bool) or not isinstance(raw_dimension, int) or raw_dimension <= 0:
+        raise ValueError(f"Vector index {raw_name!r} metadata has invalid 'dimension': {raw_dimension!r}.")
+    raw_metric = spec.get("metric")
+    if not isinstance(raw_metric, str) or not raw_metric:
+        raise ValueError(f"Vector index {raw_name!r} metadata is missing 'metric'.")
+    raw_capacity = spec.get("capacity")
+    if isinstance(raw_capacity, bool) or not isinstance(raw_capacity, int) or raw_capacity <= 0:
+        raise ValueError(f"Vector index {raw_name!r} metadata has invalid 'capacity': {raw_capacity!r}.")
+    raw_scalar_kind = spec.get("scalar_kind")
+    if not isinstance(raw_scalar_kind, str) or not raw_scalar_kind:
+        raise ValueError(f"Vector index {raw_name!r} metadata is missing 'scalar_kind'.")
+
+    index_name = cypher_identifier(raw_name)
     filter_clause = format_vector_filter(str(spec.get("label", "") or ""))
-    prop_name = cypher_identifier(str(spec.get("property", "")))
-    dimension = int(spec.get("dimension", 0))
-    metric = str(spec.get("metric", "cos"))
-    capacity = int(spec.get("capacity", 1000))
-    scalar_kind = str(spec.get("scalar_kind", "f32"))
+    prop_name = cypher_identifier(prop_names[0])
     index_kind = "VECTOR EDGE INDEX" if spec.get("index_type") == "edge-type+property_vector" else "VECTOR INDEX"
     config_json = (
-        f'{{"dimension": {dimension}, "metric": {js_dumps(metric)}, '
-        f'"capacity": {capacity}, "scalar_kind": {js_dumps(scalar_kind)}}}'
+        f'{{"dimension": {raw_dimension}, "metric": {js_dumps(raw_metric)}, '
+        f'"capacity": {raw_capacity}, "scalar_kind": {js_dumps(raw_scalar_kind)}}}'
     )
     return f"CREATE {index_kind} {index_name} ON {filter_clause}({prop_name}) WITH CONFIG {config_json};\n"
 
 
 def fetch_vector_index_specs(memgraph: gqlalchemy_Memgraph, vector_rows: list[dict]) -> list[dict]:
-    """Reads full vector index definitions via SHOW VECTOR INDEX INFO or vector_search.show_index_info()."""
+    """Reads complete vector index definitions from the catalog, failing explicitly when metadata is unavailable."""
+    catalog_errors = []
     for query in ("SHOW VECTOR INDEX INFO;", "CALL vector_search.show_index_info() YIELD *;"):
         try:
             specs = list(memgraph.execute_and_fetch(query))
-        except Exception:
+        except Exception as err:
+            catalog_errors.append(f"{query}: {err}")
             specs = []
         if specs:
+            if len(specs) < len(vector_rows):
+                raise RuntimeError(
+                    f"Vector index catalog query {query!r} returned {len(specs)} definitions for "
+                    f"{len(vector_rows)} vector indexes."
+                )
             return specs
-    fallback_specs = []
-    for idx, row in enumerate(vector_rows):
-        prop_list = cypher_property_names(row.get("property", []))
-        fallback_specs.append(
+
+    # Accept rows from SHOW INDEX INFO only if they already carry complete vector metadata without inventing defaults.
+    required_keys = ("index_name", "property", "dimension", "metric", "capacity", "scalar_kind")
+    complete_specs = []
+    for row in vector_rows:
+        missing = [key for key in required_keys if row.get(key) is None]
+        if missing:
+            detail = f" Catalog query errors: {'; '.join(catalog_errors)}." if catalog_errors else ""
+            raise RuntimeError(
+                f"Unable to read complete vector index metadata (missing {', '.join(missing)}); "
+                f"refusing to fabricate default vector index definitions.{detail}"
+            )
+        prop_list = cypher_property_names(row.get("property"))
+        complete_specs.append(
             {
-                "index_name": row.get("index_name") or f"vector_index_{idx}",
+                "index_name": row.get("index_name"),
                 "label": row.get("label", ""),
-                "property": prop_list[0] if prop_list else "",
-                "dimension": row.get("dimension", 1),
-                "metric": row.get("metric", "cos"),
-                "capacity": row.get("capacity", 1000),
-                "scalar_kind": row.get("scalar_kind", "f32"),
-                "index_type": row.get("index type", ""),
+                "property": prop_list[0] if len(prop_list) == 1 else row.get("property"),
+                "dimension": row.get("dimension"),
+                "metric": row.get("metric"),
+                "capacity": row.get("capacity"),
+                "scalar_kind": row.get("scalar_kind"),
+                "index_type": row.get("index_type", row.get("index type", "")),
             }
         )
-    return fallback_specs
+    return complete_specs
 
 
 def write_cypher_export(
@@ -708,8 +772,10 @@ def csv_header(node_properties: list[str], relationship_properties: list[str]) -
 
 def csv_cell(value: object) -> object:
     """Encodes one property value as its CSV cell: collections as JSON, durations as their typed wrapper text."""
-    if isinstance(value, (set, list, tuple, map)):
+    if isinstance(value, (list, tuple, dict)):
         cell = js_dumps(value)
+    elif isinstance(value, set):
+        cell = js_dumps(list(value))
     elif isinstance(value, timedelta):
         cell = convert_to_isoformat(value)
     else:
@@ -860,17 +926,15 @@ def csv_graph(
             hdr_path = header_path(path)
             if os_path.realpath(hdr_path) == os_path.realpath(path):
                 raise ValueError(f"Separate header path {hdr_path!r} resolves to the same file as {path!r}.")
-            publish_file(
-                hdr_path,
-                partial(
-                    write_csv_rows,
-                    rows=header,
-                    delimiter=delimiter,
-                    quoting_type=quoting_type,
-                ),
-                "",
+            header_render = partial(
+                write_csv_rows,
+                rows=header,
+                delimiter=delimiter,
+                quoting_type=quoting_type,
             )
-        publish_file(path, render, "")
+            publish_files([(path, render, ""), (hdr_path, header_render, "")])
+        else:
+            publish_file(path, render, "")
 
     computed_return_value = mgp_Record(path=path, data=data)
     return computed_return_value

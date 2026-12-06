@@ -44,7 +44,7 @@ def list_build_files(date: int, image_type: str = "mage") -> list[str]:
     # extract the file keys found
     files = []
     for line in p.stdout.splitlines():
-        fields = line.split()
+        fields = line.split(None, 3)
         if len(fields) < 4:
             raise RuntimeError(f"unexpected aws s3 ls output line: {line!r}")
         files.append(fields[3])

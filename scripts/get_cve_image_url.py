@@ -24,11 +24,17 @@ def main(arch: str, image_type: str) -> bool:
     date = int(date_str)
 
     # translate to the daily-build package-map keys
+    if arch == "amd64":
+        arch_key = "x86_64"
+    elif arch == "arm64":
+        arch_key = "arm64"
+    else:
+        raise ValueError(f"Unsupported architecture {arch!r}; expected 'amd64' or 'arm64'")
+
     if image_type == "memgraph":
         os_key = "docker"
-        arch_key = "arm64" if arch == "arm64" else "x86_64"
     elif image_type == "mage":
-        os_key, arch_key = ("Docker (arm64)", "arm64") if arch == "arm64" else ("Docker (x86_64)", "x86_64")
+        os_key = f"Docker ({arch_key})"
     else:
         raise ValueError(f"Unsupported image_type: {image_type}")
 
@@ -47,7 +53,7 @@ def main(arch: str, image_type: str) -> bool:
 
 if __name__ == "__main__":
     parser = argparse_ArgumentParser()
-    parser.add_argument("arch", type=str)
+    parser.add_argument("arch", type=str, choices=["amd64", "arm64"])
     parser.add_argument(
         "image_type",
         type=str,

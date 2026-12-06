@@ -167,6 +167,26 @@ def execute_cyphers(input_cyphers: list[str], db: Memgraph):
     return False
 
 
+def expected_exception_messages(expected) -> list[str]:
+    """Normalize the expected error message(s) from a test fixture, rejecting blank declarations."""
+    if isinstance(expected, str):
+        raw_messages = [expected]
+    elif isinstance(expected, list) and expected and all(isinstance(item, str) for item in expected):
+        raw_messages = expected
+    else:
+        pytest_fail("Exception test must declare a non-empty expected error message.")
+
+    messages = []
+    for raw in raw_messages:
+        message = raw.strip()
+        if len(message) >= 2 and message.startswith('"') and message.endswith('"'):
+            message = message[1:-1].strip()
+        if not message:
+            pytest_fail("Exception test must declare a non-empty expected error message.")
+        messages.append(message)
+    return messages
+
+
 def run_test(test_dict: dict, db: Memgraph):
     """
     Run queries on Memgraph and compare them to expected results stored in test_dict
@@ -188,8 +208,14 @@ def run_test(test_dict: dict, db: Memgraph):
         assert result == expected
 
     if exception_test:
-        with pytest_raises(mgclient_DatabaseError):
+        expected_messages = expected_exception_messages(test_dict.get(TestConstants.EXCEPTION))
+        with pytest_raises(mgclient_DatabaseError) as exc_info:
             db.execute(test_query)
+        actual_message = str(exc_info.value)
+        for expected_message in expected_messages:
+            assert (
+                expected_message in actual_message
+            ), f"Expected DatabaseError containing {expected_message!r}, got {actual_message!r}"
     return False
 
 

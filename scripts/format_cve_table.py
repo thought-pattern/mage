@@ -121,9 +121,14 @@ def format_cyclonedx_data(vulnerabilities: list[dict], components: list[dict]) -
     cves = []
     for item in vulnerabilities:
         vulnerability_id = item.get("id", "")
+        affects = []
+        for affect_entry in item.get("affects", []):
+            ref = affect_entry.get("ref", "") if isinstance(affect_entry, dict) else ""
+            if isinstance(ref, str) and ref:
+                affects.append(ref)
         cves.append(
             {
-                "affects": [x.get("ref", "") for x in item.get("affects", [])],
+                "affects": affects,
                 "cve": vulnerability_id,
                 "severity": choose_severity(
                     item.get("ratings", []),
@@ -137,7 +142,8 @@ def format_cyclonedx_data(vulnerabilities: list[dict], components: list[dict]) -
     # references are equal is indexed once, and each reference keeps its components in report order.
     components_by_ref: dict[str, list[dict]] = {}
     for component in components:
-        for ref in dict.fromkeys((component.get("purl", ""), component.get("bom-ref", ""))):
+        refs = [ref for ref in (component.get("purl", ""), component.get("bom-ref", "")) if isinstance(ref, str) and ref]
+        for ref in dict.fromkeys(refs):
             components_by_ref.setdefault(ref, []).append(component)
 
     # deduplicate by package, version and vulnerabilityID, keeping the first occurrence
@@ -145,6 +151,8 @@ def format_cyclonedx_data(vulnerabilities: list[dict], components: list[dict]) -
     seen_keys = set()
     for cve in cves:
         for affect in cve.get("affects", []):
+            if not affect:
+                continue
             for component in components_by_ref.get(affect, []):
                 key = (
                     component.get("name", ""),

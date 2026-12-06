@@ -192,15 +192,13 @@ def internal_self_loops(g: nx_MultiDiGraph) -> tuple[str, int]:
 
 def internal_is_bipartite(g: nx_MultiDiGraph) -> tuple[str, bool]:
     """Checks if graph is bipartite."""
-    _, number_of_nodes = internal_number_of_nodes(g)
-    ret = False if number_of_nodes == 0 else nx_algorithms.bipartite.is_bipartite(g)
+    ret = nx_algorithms.bipartite.is_bipartite(g)
     return "Is bipartite", ret
 
 
 def internal_is_planar(g: nx_MultiDiGraph) -> tuple[str, bool]:
     """Checks if graph is planar."""
-    _, number_of_nodes = internal_number_of_nodes(g)
-    ret = False if number_of_nodes == 0 else nx_algorithms.check_planarity(g)[0]
+    ret = nx_algorithms.check_planarity(g)[0]
     return "Is planar", ret
 
 
@@ -227,8 +225,7 @@ def internal_is_strongly_connected(g: nx_MultiDiGraph) -> tuple[str, bool]:
 
 def internal_is_dag(g: nx_MultiDiGraph) -> tuple[str, bool]:
     """Check if graph is directed acyclic graph (DAG)"""
-    _, number_of_nodes = internal_number_of_nodes(g)
-    ret = False if number_of_nodes == 0 else nx_algorithms.is_directed_acyclic_graph(g)
+    ret = nx_algorithms.is_directed_acyclic_graph(g)
     return "Is DAG", ret
 
 

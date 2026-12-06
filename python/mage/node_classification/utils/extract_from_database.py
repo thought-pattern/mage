@@ -17,12 +17,14 @@ UNLABELED_CLASS_INDEX = -1
 
 
 def node_type_of(vertex) -> str:
-    """Returns the node type key of a vertex: all of its labels joined by "_" in label order. Node stores, edge
-    endpoint types and the reindexing maps all use this one encoding, so multi-label nodes and their edges agree.
+    """Returns a collision-free, PyG-safe node type key for a vertex's canonical label set. Each unique label is
+    UTF-8 hex-encoded with a leading 'l' token and sorted before joining with single '_', so distinct label sets
+    (such as ['A_B'] vs ['A', 'B']) never collide and label order does not split a type.
     """
     if len(vertex.labels) == 0:
         raise ValueError(f"Node {vertex.id} has no labels.")
-    node_type = "_".join(label.name for label in vertex.labels)
+    canonical_labels = sorted({label.name for label in vertex.labels})
+    node_type = "_".join(f"l{label.encode('utf-8').hex()}" for label in canonical_labels)
     return node_type
 
 

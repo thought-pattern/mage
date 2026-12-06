@@ -12,7 +12,7 @@ from mgp import (
 
 from mage.union_find.disjoint_set import DisjointSet
 
-# Holds the signature and component-root map of the most recently resolved graph, and nothing older.
+# Holds the (signature, component-root map) cache entry of the most recently resolved graph, and nothing older.
 latest_components: dict = {}
 
 
@@ -28,14 +28,14 @@ def resolve_graph_components(ctx: mgp_ProcCtx, update: bool) -> dict[int, int]:
             ordered_pair = (source_id, target_id) if source_id <= target_id else (target_id, source_id)
             edge_pairs.append(ordered_pair)
     signature = (tuple(sorted(vertex_ids)), tuple(sorted(edge_pairs)))
-    if not update and latest_components.get("signature") == signature:
-        return latest_components.get("roots", {})
+    cached_entry = latest_components.get("entry")
+    if not update and cached_entry is not None and cached_entry[0] == signature:
+        return cached_entry[1]
     local_disjoint_set = DisjointSet(node_ids=vertex_ids)
     for source_id, target_id in edge_pairs:
         local_disjoint_set.union(node1_id=source_id, node2_id=target_id)
     component_roots = {node_id: local_disjoint_set.find(node_id) for node_id in vertex_ids}
-    latest_components["signature"] = signature
-    latest_components["roots"] = component_roots
+    latest_components["entry"] = (signature, component_roots)
     return component_roots
 
 
