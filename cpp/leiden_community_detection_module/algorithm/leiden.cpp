@@ -41,6 +41,13 @@ std::uint64_t MoveNodesFast(Partitions &partitions, const Graph &graph, double g
   std::vector<double> edge_weights_per_community(partitions.communities.size(), 0);
   std::vector<char> visited(partitions.communities.size(), false);
   std::vector<std::uint64_t> neighbor_communities(partitions.communities.size(), 0);
+  std::vector<std::size_t> pos_in_community(graph.Size(), 0);
+  for (std::uint64_t c = 0; c < partitions.communities.size(); ++c) {
+    const auto &members = partitions.communities[c];
+    for (std::size_t idx = 0; idx < members.size(); ++idx) {
+      pos_in_community[members[idx]] = idx;
+    }
+  }
   std::uint64_t number_of_empty_communities = 0;
   nodes_set.reserve(graph.Size());
 
@@ -93,17 +100,20 @@ std::uint64_t MoveNodesFast(Partitions &partitions, const Graph &graph, double g
     }
 
     if (current_community != best_community) {
-      // remove the node from the current community
-      auto &community = partitions.communities[partitions.GetCommunityForNode(node_id)];
-      auto iterator = std::find(community.begin(), community.end(), node_id);
-
-      std::iter_swap(iterator, community.end() - 1);
+      // remove the node from the current community in O(1)
+      auto &community = partitions.communities[current_community];
+      const std::size_t remove_index = pos_in_community[node_id];
+      const auto back_node = community.back();
+      community[remove_index] = back_node;
+      pos_in_community[back_node] = remove_index;
       community.pop_back();
       if (community.empty()) {
         number_of_empty_communities++;
       }
 
-      partitions.communities[best_community].push_back(node_id);
+      auto &target_community = partitions.communities[best_community];
+      pos_in_community[node_id] = target_community.size();
+      target_community.push_back(node_id);
       partitions.community_id[node_id] = best_community;
 
       // add neighbors to the queue
@@ -169,16 +179,9 @@ bool IsInSingletonCommunity(const Partitions &partitions, std::uint64_t node_id)
 ///
 void MergeNodesSubset(Partitions &refined_partitions, const Graph &graph, const Partitions &original_partitions,
                       std::uint64_t subset, double gamma, double theta, double resolution_parameter,
-                      std::uint64_t &number_of_empty_communities) {
-  // TODO (DavIvek): Consider making some kind of mappings from subset to original partitions -> this vectors could be
-  // smaller external_edge_weight[i] - tracks the external edge weight between nodes in cluster i and the other clusters
-  // in the same subset
-  std::vector<double> external_edge_weight(refined_partitions.communities.size(), 0);
-  std::vector<std::uint64_t> neighbor_communities(refined_partitions.communities.size(), 0);
-  std::vector<char> visited(refined_partitions.communities.size(), false);
-  std::vector<double> edge_weights(refined_partitions.communities.size(),
-                                   0);  // edge weight from the node to the community
-  std::vector<double> probability_of_merging(refined_partitions.communities.size(), 0);
+                      std::uint64_t &number_of_empty_communities, std::vector<double> &external_edge_weight,
+                      std::vector<std::uint64_t> &neighbor_communities, std::vector<char> &visited,
+                      std::vector<double> &edge_weights, std::vector<double> &probability_of_merging) {
   double subset_weight = 0;
 
   const auto &subset_community = original_partitions.communities[subset];
@@ -284,6 +287,10 @@ void MergeNodesSubset(Partitions &refined_partitions, const Graph &graph, const 
       }
     }
   }
+  for (const auto &node_id : subset_community) {
+    external_edge_weight[node_id] = 0.0;
+    external_edge_weight[refined_partitions.GetCommunityForNode(node_id)] = 0.0;
+  }
 }
 
 ///
@@ -307,10 +314,17 @@ std::pair<Partitions, std::uint64_t> RefinePartition(const Partitions &original_
                                                      double gamma, double theta, double resolution_parameter) {
   auto refined_partitions = CreateSingletonPartition(graph);
   std::uint64_t number_of_empty_communities = 0;
+  const std::size_t community_count = refined_partitions.communities.size();
+  std::vector<double> external_edge_weight(community_count, 0.0);
+  std::vector<std::uint64_t> neighbor_communities(community_count, 0);
+  std::vector<char> visited(community_count, 0);
+  std::vector<double> edge_weights(community_count, 0.0);
+  std::vector<double> probability_of_merging(community_count, 0.0);
   for (std::uint64_t i = 0; i < original_partitions.communities.size(); i++) {
     if (original_partitions.communities[i].size() > 1) {
       MergeNodesSubset(refined_partitions, graph, original_partitions, i, gamma, theta, resolution_parameter,
-                       number_of_empty_communities);
+                       number_of_empty_communities, external_edge_weight, neighbor_communities, visited, edge_weights,
+                       probability_of_merging);
     }
   }
   return {refined_partitions, number_of_empty_communities};

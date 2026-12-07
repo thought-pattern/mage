@@ -177,28 +177,46 @@ inline double CalculateNodeSimilarity(const NodeData &node1_data, const NodeData
   return total_similarity / num_properties;
 }
 
-inline std::vector<uint64_t> SampleKDistinctWithOmitted(uint64_t n, uint64_t k, uint64_t omit,
-                                                        std::mt19937 &rng) {  // NOSONAR
-  // [0, n) with ommited index
-  auto filtered = std::views::iota(uint64_t{0}, n) | std::views::filter([omit](uint64_t x) { return x != omit; });
-  std::vector<uint64_t> population(filtered.begin(), filtered.end());
-
+inline std::vector<uint64_t> SampleKDistinct(uint64_t n, uint64_t k, std::mt19937 &rng) {  // NOSONAR
+  // Floyd's O(k) distinct sampling from [0, n) without allocating an O(n) population vector.
+  const uint64_t m = std::min(n, k);
   std::vector<uint64_t> result;
-  result.reserve(k);
-  std::ranges::sample(population, std::back_inserter(result), k, rng);
-
+  if (m == 0) {
+    return result;
+  }
+  result.reserve(m);
+  if (m == n) {
+    for (uint64_t idx = 0; idx < n; ++idx) {
+      result.push_back(idx);
+    }
+    return result;
+  }
+  std::unordered_set<uint64_t> chosen;
+  chosen.reserve(m * 2);
+  for (uint64_t j = n - m; j < n; ++j) {
+    std::uniform_int_distribution<uint64_t> dist(0, j);
+    const uint64_t t = dist(rng);
+    if (!chosen.insert(t).second) {
+      chosen.insert(j);
+    }
+  }
+  result.assign(chosen.begin(), chosen.end());
+  std::sort(result.begin(), result.end());
   return result;
 }
 
-inline std::vector<uint64_t> SampleKDistinct(uint64_t n, uint64_t k, std::mt19937 &rng) {  // NOSONAR
-  // [0, n)
-  auto filtered = std::views::iota(uint64_t{0}, n);
-  std::vector<uint64_t> population(filtered.begin(), filtered.end());
-
-  std::vector<uint64_t> result;
-  result.reserve(k);
-  std::ranges::sample(population, std::back_inserter(result), k, rng);
-
+inline std::vector<uint64_t> SampleKDistinctWithOmitted(uint64_t n, uint64_t k, uint64_t omit,
+                                                        std::mt19937 &rng) {  // NOSONAR
+  // [0, n) with omitted index in O(k) time and memory.
+  const uint64_t available = (omit < n) ? (n - 1) : n;
+  std::vector<uint64_t> result = SampleKDistinct(available, k, rng);
+  if (omit < n) {
+    for (auto &value : result) {
+      if (value >= omit) {
+        ++value;
+      }
+    }
+  }
   return result;
 }
 
