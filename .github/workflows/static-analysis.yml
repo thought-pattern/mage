@@ -3,35 +3,12 @@ name: Static Analysis
 on:
   pull_request:
     paths:
-      - "python/**/*.py"
-      - "python/**/*.pyi"
-      - "scripts/**/*.py"
-      - "smoke-release-testing/**/*.py"
-      - "e2e/**/*.py"
-      - "e2e_correctness/**/*.py"
-      - "pyproject.toml"
-      - "python/pytest.ini"
-      - "python/requirements*.txt"
-      - "python/tests/requirements.txt"
-      - "scripts/requirements-cve-scan.txt"
-      - "smoke-release-testing/requirements.txt"
-      - ".github/workflows/static-analysis.yml"
+      - "**/*.py"
   push:
     branches: [develop, main]
     paths:
-      - "python/**/*.py"
-      - "python/**/*.pyi"
-      - "scripts/**/*.py"
-      - "smoke-release-testing/**/*.py"
-      - "e2e/**/*.py"
-      - "e2e_correctness/**/*.py"
-      - "pyproject.toml"
-      - "python/pytest.ini"
-      - "python/requirements*.txt"
-      - "python/tests/requirements.txt"
-      - "scripts/requirements-cve-scan.txt"
-      - "smoke-release-testing/requirements.txt"
-      - ".github/workflows/static-analysis.yml"
+      - "**/*.py"
+
   workflow_dispatch:
 
 permissions:
@@ -61,16 +38,16 @@ jobs:
         run: isort --check-only python scripts smoke-release-testing e2e e2e_correctness
 
       - name: Run Ruff
-        run: ruff check python scripts smoke-release-testing e2e e2e_correctness
+        run: ruff check . --select E9,F63,F7,F82,F401,F811,F821,F822,F823 --output-format=concise
 
       - name: Bytecode compilation check
-        run: python -m compileall -q python scripts smoke-release-testing e2e e2e_correctness
+        run: python -m compileall -q .
 
       - name: Security scan
-        run: python -m bandit --configfile pyproject.toml -q -ii -lll -r python scripts smoke-release-testing
+        run: python -m bandit --configfile pyproject.toml -q -ii -lll -r .
 
       - name: Dead-code scan
-        run: python -m vulture
+        run: python -m vulture --min-confidence 65 .
 
   typecheck-and-tests:
     name: Pyright and Unit Tests

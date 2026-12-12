@@ -110,8 +110,8 @@ jobs:
 
       - name: Set up Git user
         run: |
-          git config user.name github-actions
-          git config user.email actions@github.com
+          git config user.name "Thought Pattern AI"
+          git config user.email "hello@thoughtpattern.ai"
 
       - name: Check if release branch exists and checkout
         id: check_branch
