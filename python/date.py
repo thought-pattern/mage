@@ -8,7 +8,7 @@ from datetime import (
     timezone as datetime_timezone,
 )
 from enum import IntEnum
-from re import sub as re_sub
+from re import fullmatch as re_fullmatch, sub as re_sub
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mgp import (
@@ -183,6 +183,11 @@ def strip_zone_bracket(temporal: str) -> str:
     return prefix
 
 
+def is_iso_calendar_date(text: str) -> bool:
+    """Return whether text matches the strict ASCII YYYY-MM-DD calendar-date shape."""
+    return bool(re_fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text))
+
+
 def parse_iso_temporal(temporal: str, format_name: str) -> datetime_datetime:
     """Parse temporal strictly according to the declared ISO format."""
     fmt = format_name.lower()
@@ -195,21 +200,31 @@ def parse_iso_temporal(temporal: str, format_name: str) -> datetime_datetime:
         return datetime_datetime.strptime(temporal, "%Y%m%d")
 
     if fmt == "iso_local_date":
-        if len(temporal) != FormatLength.DATE:
+        if not is_iso_calendar_date(temporal):
             raise ValueError(f"Invalid iso_local_date: '{temporal}'")
         parsed_date = datetime_date.fromisoformat(temporal)
         return datetime_datetime(parsed_date.year, parsed_date.month, parsed_date.day)
 
     if fmt == "iso_offset_date":
-        if len(temporal) <= FormatLength.DATE or temporal[FormatLength.DATE] not in "+-Zz":
+        if (
+            len(temporal) <= FormatLength.DATE
+            or not is_iso_calendar_date(temporal[: FormatLength.DATE])
+            or temporal[FormatLength.DATE] not in "+-Zz"
+        ):
             raise ValueError(f"Invalid iso_offset_date: '{temporal}'")
         return datetime_datetime.strptime(temporal, "%Y-%m-%d%z")
 
     if fmt == "iso_date":
         if len(temporal) == FormatLength.DATE:
+            if not is_iso_calendar_date(temporal):
+                raise ValueError(f"Invalid iso_date: '{temporal}'")
             parsed_date = datetime_date.fromisoformat(temporal)
             return datetime_datetime(parsed_date.year, parsed_date.month, parsed_date.day)
-        if len(temporal) > FormatLength.DATE and temporal[FormatLength.DATE] in "+-Zz":
+        if (
+            len(temporal) > FormatLength.DATE
+            and is_iso_calendar_date(temporal[: FormatLength.DATE])
+            and temporal[FormatLength.DATE] in "+-Zz"
+        ):
             return datetime_datetime.strptime(temporal, "%Y-%m-%d%z")
         raise ValueError(f"Invalid iso_date: '{temporal}'")
 

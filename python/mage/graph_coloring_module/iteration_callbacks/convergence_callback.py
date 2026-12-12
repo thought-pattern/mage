@@ -56,5 +56,8 @@ class ConvergenceCallback(IterationCallback):
             action.execute(graph, population, parameters)
 
         self.internal_iteration = 0
-        self.best_solution_error = population.min_error(error.individual_err)
+        self.best_solution_error = min(
+            self.best_solution_error,
+            population.min_error(error.individual_err),
+        )
         return False

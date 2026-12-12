@@ -1,6 +1,6 @@
 """Tests for test operators."""
 
-from random import seed as random_seed
+from random import getstate as random_getstate, seed as random_seed, setstate as random_setstate
 
 from pytest import fixture as pytest_fixture
 
@@ -26,8 +26,12 @@ GRAPH_ADJACENCY = {
 # Every mutation test expects the outcome of the same seeded random sequence.
 @pytest_fixture(autouse=True)
 def set_seed():
+    prior_state = random_getstate()
     random_seed(42)
-    return False
+    try:
+        yield
+    finally:
+        random_setstate(prior_state)
 
 
 def test_mis_mutation():

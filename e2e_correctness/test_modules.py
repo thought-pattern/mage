@@ -256,14 +256,17 @@ def test_end2end(
     clean_memgraph_db(memgraph_db)
     clean_neo4j_db(neo4j_driver)
 
-    if test_dir.name.startswith(TestConstants.TEST_SUBDIR_PREFIX):
-        if check_path_option(test_dir):
-            run_path_test(test_dir, memgraph_db, neo4j_driver)
+    try:
+        if test_dir.name.startswith(TestConstants.TEST_SUBDIR_PREFIX):
+            if check_path_option(test_dir):
+                run_path_test(test_dir, memgraph_db, neo4j_driver)
+            else:
+                run_test(test_dir, memgraph_db, neo4j_driver)
         else:
-            run_test(test_dir, memgraph_db, neo4j_driver)
-    else:
-        logger.info(f"Skipping directory: {test_dir.name}")
-
-    # Clean database once testing module is finished
-    clean_memgraph_db(memgraph_db)
-    clean_neo4j_db(neo4j_driver)
+            logger.info(f"Skipping directory: {test_dir.name}")
+    finally:
+        # Clean both databases once testing module is finished, even on failure.
+        try:
+            clean_memgraph_db(memgraph_db)
+        finally:
+            clean_neo4j_db(neo4j_driver)

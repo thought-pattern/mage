@@ -11,12 +11,15 @@ def read_all_csv_from_stdin():
 
 
 def validate_first_as_int(data, field, expected_value):
-    assert len(data) == 1
+    if len(data) != 1:
+        raise ValueError(f"Expected 1 result row, got {len(data)}.")
     first = data[0]
     # A result without the requested column fails the smoke check rather than comparing a placeholder value.
-    assert field in first, f"Result has no {field} field; fields are {list(first)}."
+    if field not in first:
+        raise ValueError(f"Result has no {field} field; fields are {list(first)}.")
     actual = first.get(field, "")
-    assert int(actual) == int(expected_value), f"Got {actual}, expected {expected_value}."
+    if int(actual) != int(expected_value):
+        raise ValueError(f"Got {actual}, expected {expected_value}.")
     print(f"Validation of the first {field} is OK.")
     return False
 
@@ -31,13 +34,18 @@ def get_main_parser(data):
 
 
 def validate_is_main(data):
-    assert len(data) == 1
-    assert data[0].get("replication role", "") == '"main"'
+    if len(data) != 1:
+        raise ValueError(f"Expected 1 replication role row, got {len(data)}.")
+    role = data[0].get("replication role", "")
+    if role != '"main"':
+        raise ValueError(f'Expected replication role "main", got {role!r}.')
     return False
 
 
 def validate_number_of_results(data, expected):
-    assert len(data) == int(expected)
+    expected_count = int(expected)
+    if len(data) != expected_count:
+        raise ValueError(f"Expected {expected_count} results, got {len(data)}.")
     return False
 
 

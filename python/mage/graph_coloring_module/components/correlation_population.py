@@ -61,6 +61,8 @@ class CorrelationPopulation(Population):
     def set_individual(self, index: int, individual: Individual, diff_nodes: list[int]) -> bool:
         """Sets the individual on the specified index to the given individual
         and updates appropriate correlations and metrics."""
+        if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < self.size:
+            raise IndexError(f"population index out of range: {index}")
         old_individual = self.internal_individuals[index]
         self.internal_individuals[index] = individual
         self.update_correlation(index, old_individual, diff_nodes)

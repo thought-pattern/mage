@@ -66,12 +66,13 @@ def convert_value_to_json_compatible(value: object) -> object:
         computed_return_value = value.isoformat()
         return computed_return_value
     elif isinstance(value, timedelta):
-        total_seconds = value.total_seconds()
-        hours = int(total_seconds // 3600)
-        minutes = int((total_seconds % 3600) // 60)
-        seconds = int(total_seconds % 60)
-        microseconds = value.microseconds
-        computed_return_value = f"P0DT{hours}H{minutes}M{seconds}.{microseconds:06d}S"
+        sign = "-" if value < timedelta(0) else ""
+        abs_value = abs(value)
+        total_microseconds = ((abs_value.days * 86400) + abs_value.seconds) * 1_000_000 + abs_value.microseconds
+        total_whole_seconds, microseconds = divmod(total_microseconds, 1_000_000)
+        hours, remainder_seconds = divmod(total_whole_seconds, 3600)
+        minutes, seconds = divmod(remainder_seconds, 60)
+        computed_return_value = f"{sign}P0DT{hours}H{minutes}M{seconds}.{microseconds:06d}S"
         return computed_return_value
     elif isinstance(value, (int, float, str, bool)) or value is None:
         return value
@@ -162,13 +163,13 @@ def fetch_json_bytes(ctx: mgp_ProcCtx, url: str) -> bytes:
             while True:
                 ctx.check_must_abort()
                 chunk = response.read1(DEFAULT_BUFFER_SIZE)
+                if time_monotonic() > deadline:
+                    raise TimeoutError(f"JSON response from {url} did not complete within {JSON_URL_TIMEOUT_SECONDS} seconds")
                 if not chunk:
                     break
                 received_bytes += len(chunk)
                 if received_bytes > JSON_URL_MAX_BYTES:
                     raise ValueError(f"JSON response from {url} exceeds {JSON_URL_MAX_BYTES} bytes")
-                if time_monotonic() > deadline:
-                    raise TimeoutError(f"JSON response from {url} did not complete within {JSON_URL_TIMEOUT_SECONDS} seconds")
                 chunks.append(chunk)
     except OSError as err:
         raise ValueError(f"Error while fetching JSON from {url}: {err}") from err

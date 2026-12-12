@@ -56,16 +56,18 @@ class TGNEdgesSelfSupervised(TGN):
         batch_size = sources.shape[0]
         neg_size = negative_sources.shape[0]
         same_size = (
-            batch_size == destinations.shape[0] == timestamps.shape[0] == len(edge_idxs) == len(edge_features)
+            batch_size == destinations.shape[0] == timestamps.shape[0] == len(edge_idxs)
             and neg_size == negative_destinations.shape[0]
             and neg_size in (0, batch_size)
         )
-        if not same_size:
+        missing_edge_features = [int(edge_idx) for edge_idx in edge_idxs if int(edge_idx) not in edge_features]
+        if not same_size or missing_edge_features:
             raise ValueError(
                 "Sources, destinations, negative sources, negative destinations, timestamps, edge indexes, and edge "
-                f"features must have compatible sizes; received {batch_size}, {destinations.shape[0]}, "
-                f"{negative_sources.shape[0]}, {negative_destinations.shape[0]}, {timestamps.shape[0]}, "
-                f"{len(edge_idxs)}, and {len(edge_features)}"
+                f"features must have compatible sizes and cover every edge ID; received {batch_size}, "
+                f"{destinations.shape[0]}, {negative_sources.shape[0]}, {negative_destinations.shape[0]}, "
+                f"{timestamps.shape[0]}, {len(edge_idxs)}, and {len(edge_features)} "
+                f"(missing edge features: {missing_edge_features})"
             )
 
         # part of 1->2->3, all till point 4 in paper from Figure 2
@@ -133,11 +135,13 @@ class TGNSupervised(TGN):
         ) = data
 
         batch_size = sources.shape[0]
-        same_size = batch_size == destinations.shape[0] == timestamps.shape[0] == len(edge_idxs) == len(edge_features)
-        if not same_size:
+        same_size = batch_size == destinations.shape[0] == timestamps.shape[0] == len(edge_idxs)
+        missing_edge_features = [int(edge_idx) for edge_idx in edge_idxs if int(edge_idx) not in edge_features]
+        if not same_size or missing_edge_features:
             raise ValueError(
-                "Sources, destinations, timestamps, edge indexes, and edge features must have the same size; received "
-                f"{batch_size}, {destinations.shape[0]}, {timestamps.shape[0]}, {len(edge_idxs)}, and {len(edge_features)}"
+                "Sources, destinations, timestamps, edge indexes, and edge features must have compatible sizes and "
+                f"cover every edge ID; received {batch_size}, {destinations.shape[0]}, {timestamps.shape[0]}, "
+                f"{len(edge_idxs)}, and {len(edge_features)} (missing edge features: {missing_edge_features})"
             )
 
         # part of 1->2->3, all till point 4 in paper from Figure 2

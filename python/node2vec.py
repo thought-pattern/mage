@@ -2,6 +2,7 @@
 
 from inspect import cleandoc
 from itertools import chain, repeat
+from math import isfinite
 
 from gensim import models as gensim_models
 from mgp import (
@@ -92,7 +93,16 @@ def get_graph_memgraph_ctx(ctx: mgp_ProcCtx, edge_weight_property: str, is_direc
     for vertex in ctx.graph.vertices:
         vertex_ids.append(vertex.id)
         for edge in vertex.out_edges:
-            edge_weight = float(edge.properties.get(edge_weight_property, default=1))
+            raw_weight = edge.properties.get(edge_weight_property, default=1)
+            if isinstance(raw_weight, bool):
+                raise ValueError(
+                    f"Edge weight property '{edge_weight_property}' must be a finite positive number; received {raw_weight!r}."
+                )
+            edge_weight = float(raw_weight)
+            if not isfinite(edge_weight) or edge_weight <= 0:
+                raise ValueError(
+                    f"Edge weight property '{edge_weight_property}' must be a finite positive number; received {edge_weight}."
+                )
             edge_key = (edge.from_vertex.id, edge.to_vertex.id)
             # Parallel edges between the same ordered pair accumulate into one weight.
             edges_weights[edge_key] = edges_weights.get(edge_key, 0.0) + edge_weight
@@ -222,12 +232,11 @@ def set_embeddings(
     edge_weight_property="weight",
 ) -> mgp_Record:
     """
-    Function to get node embeddings. Uses gensim.models.Word2Vec params.
+    Function to compute node embeddings and write them to each vertex's `embedding` property.
+    Uses gensim.models.Word2Vec params.
 
     Parameters
     ----------
-    edges : List[mgp.Edge]
-        All the edges in graph.
     is_directed : bool, optional
         If bool=True, graph is treated as directed, else not directed
     p : float, optional
@@ -312,7 +321,7 @@ def help() -> list:  # pylint: disable=redefined-builtin
     """Shows manual page for node2vec"""
     # Each procedure's title names its first manual line; its remaining lines carry an empty name.
     records = []
-    for func in (help, get_embeddings):
+    for func in (help, get_embeddings, set_embeddings):
         title = f"Procedure '{func.__name__}'"
         # Python strips docstrings under -OO, which leaves that procedure without manual lines.
         lines = cleandoc(func.__doc__ or "").splitlines()

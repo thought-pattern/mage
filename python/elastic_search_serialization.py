@@ -110,15 +110,38 @@ def build_es_client(
 
 
 def release_slot(slot: object) -> None:
-    if not isinstance(slot, dict):
+    if not isinstance(slot, dict) or connection_lock is None:
         return
     to_close = None
     with connection_lock:
         slot["refs"] = slot.get("refs", 1) - 1
         if slot["refs"] <= 0:
             to_close = slot.get("client")
+            slot["client"] = None
     if to_close is not None:
         to_close.close()
+
+
+class ThreadSlotBinding:
+    """Owns one thread-local reference to a client slot and releases it when replaced or when the thread exits."""
+
+    __slots__ = ("slot", "released", "release_fn")
+
+    def __init__(self, slot: dict):
+        self.slot = slot
+        self.released = False
+        self.release_fn = release_slot
+
+    def release(self) -> None:
+        if self.released:
+            return
+        self.released = True
+        slot = self.slot
+        self.slot = None
+        self.release_fn(slot)
+
+    def __del__(self) -> None:
+        self.release()
 
 
 @contextmanager
@@ -142,7 +165,8 @@ def leased_client(connection_config: mgp_Nullable[mgp_Map] = None):
 
     chosen_slot = None
     with connection_lock:
-        bound_slot = getattr(thread_client_state, "slot", None)
+        bound = getattr(thread_client_state, "binding", None)
+        bound_slot = bound.slot if bound is not None else None
         if bound_slot is not None and bound_slot.get("refs", 0) > 0:
             chosen_slot = bound_slot
         else:
@@ -163,7 +187,8 @@ def leased_client(connection_config: mgp_Nullable[mgp_Map] = None):
 
 def connected_client() -> elasticsearch_Elasticsearch:
     with connection_lock:
-        bound_slot = getattr(thread_client_state, "slot", None)
+        bound = getattr(thread_client_state, "binding", None)
+        bound_slot = bound.slot if bound is not None else None
         if bound_slot is not None and bound_slot.get("refs", 0) > 0:
             return bound_slot["client"]
         fallback_slot = connection.get(CLIENT)
@@ -471,22 +496,24 @@ def connect(
     )
     candidate = build_es_client(elastic_url, ca_certs, elastic_user, elastic_password)
     published = False
-    displaced_thread_slot = None
+    displaced_thread_binding = None
     displaced_default_slot = None
     try:
         info_resp = candidate.info()
         connection_status = response_body(info_resp)
         new_slot = {"client": candidate, "refs": 2}
+        new_binding = ThreadSlotBinding(new_slot)
         with connection_lock:
-            displaced_thread_slot = getattr(thread_client_state, "slot", None)
-            thread_client_state.slot = new_slot
+            displaced_thread_binding = getattr(thread_client_state, "binding", None)
+            thread_client_state.binding = new_binding
             displaced_default_slot = connection.get(CLIENT)
             connection[CLIENT] = new_slot
         published = True
     finally:
         if not published:
             candidate.close()
-    release_slot(displaced_thread_slot)
+    if displaced_thread_binding is not None:
+        displaced_thread_binding.release()
     release_slot(displaced_default_slot)
     logger.info(f"Client info: {connection_status}")
     computed_return_value = mgp_Record(connection_status=connection_status)
@@ -559,6 +586,20 @@ create_index.__annotations__["return"] = mgp_Record(response=mgp_Map)
 create_index = mgp_read_proc(create_index)
 
 
+def validate_bulk_indexing_options(thread_count: int, chunk_size: int, max_retries: int) -> None:
+    if thread_count < 1:
+        raise ValueError("Number of threads must be positive number. ")
+    if chunk_size < 1:
+        raise ValueError("Chunk size must be positive number. ")
+    if max_retries < 0:
+        raise ValueError("max_retries must be non-negative.")
+    if thread_count > 1 and max_retries > 0:
+        raise ValueError(
+            "Document retries (max_retries > 0) are not supported with thread_count > 1; "
+            "use thread_count=1 for retried bulk indexing or set max_retries=0 for parallel bulk indexing."
+        )
+
+
 def index_db(
     context: mgp_ProcCtx,
     node_index: str,
@@ -598,10 +639,7 @@ def index_db(
         "gp.List[mgp.Map]): Numbers of nodes and edges indexed, and every rejected item with its id, s"  # Continue literal.
         "tatus and error.\n"
     )
-    if thread_count < 1:
-        raise ValueError("Number of threads must be positive number. ")
-    if chunk_size < 1:
-        raise ValueError("Chunk size must be positive number. ")
+    validate_bulk_indexing_options(thread_count, chunk_size, max_retries)
     with leased_client(connection_config) as active_client:
         if thread_count == 1:
             node_receipt = elastic_search_streaming_bulk(
@@ -712,10 +750,7 @@ def index(
         "nodes=mgp.List[mgp.Map], rejected_edges=mgp.List[mgp.Map]): Numbers of nodes and edges indexed, "  # Continue literal.
         "and every rejected item with its id, status and error.\n"
     )
-    if thread_count < 1:
-        raise ValueError("Number of threads must be positive number. ")
-    if chunk_size < 1:
-        raise ValueError("Chunk size must be positive number. ")
+    validate_bulk_indexing_options(thread_count, chunk_size, max_retries)
     with leased_client(connection_config) as active_client:
         if thread_count == 1:
             node_receipt = elastic_search_streaming_bulk(

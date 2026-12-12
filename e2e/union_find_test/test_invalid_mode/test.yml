@@ -4,4 +4,4 @@ query: >
   RETURN node1, node2, connected;
 
 exception: >
-  Invalid mode of operation specified
+  Mode invalid_mode is invalid, please specify one of the following: "pairwise", "cartesian".

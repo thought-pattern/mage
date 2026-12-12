@@ -9,7 +9,7 @@ from aggregate_build_tests import list_daily_release_packages
 URL_PATTERN = re_compile(r"^(https?://[\w\-\.]+(?:/[\w\-\./?%&=]*)?)$")
 DATE_PATTERN = re_compile(r"^(?P<year>\d{4})(?P<month>0[1-9]|1[0-2])(?P<day>0[1-9]|[12]\d|3[01])$")
 DOCKER_PATTERN = re_compile(r"^([a-z0-9]+(?:[._\-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._\-][a-z0-9]+)*)*):([A-Za-z0-9][A-Za-z0-9._\-]*)$")
-VERSION_PATTERN = re_compile(r"^\d+\.\d+(?:\.\d+)?$")
+VERSION_PATTERN = re_compile(r"^v?\d+\.\d+(?:\.\d+)?$")
 
 
 def classify_string(s: str) -> str:
@@ -68,6 +68,7 @@ def get_version_docker(version: str, malloc: bool):
     full docker tag to the workflow
     """
 
+    version = version.removeprefix("v")
     parts = [int(x) for x in version.split(".")]
 
     # remove patch version if == 0

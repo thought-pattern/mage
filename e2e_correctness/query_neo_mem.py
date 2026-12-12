@@ -378,6 +378,12 @@ def execute_query_neo4j(driver: neo4j_BoltDriver, query) -> list:
     return results
 
 
+def path_edge_string(is_forward: bool, edge_body: str) -> str:
+    if is_forward:
+        return f"-[{edge_body}]->"
+    return f"<-[{edge_body}]-"
+
+
 def path_to_string_neo4j(
     path,
 ):  # type should be neo4j.graph.path but it doesnt recognize it in the definition
@@ -394,19 +400,26 @@ def path_to_string_neo4j(
         if "id" in sorted_dict:
             sorted_dict.pop("id")
         node_props = str(sorted_dict)
-        path_string_list.append(f"(id:{node.get('id', '')!s} labels: {node_labels!s} {node_props})-")
+        path_string_list.append(f"(id:{node.get('id', '')!s} labels: {node_labels!s} {node_props})")
 
         if i == n - 1:
-            path_string = "".join(path_string_list)
-            computed_return_value = path_string[:-1]
+            computed_return_value = "".join(path_string_list)
             return computed_return_value
 
+        next_node = path.nodes[i + 1]
         relationship = path.relationships[i]
+        if relationship.start_node == node and relationship.end_node == next_node:
+            is_forward = True
+        elif relationship.start_node == next_node and relationship.end_node == node:
+            is_forward = False
+        else:
+            raise ValueError("Neo4j path relationship does not connect adjacent path nodes")
         sorted_dict_rel = sort_dict(dict(relationship.items()))
         if "id" in sorted_dict_rel:
             sorted_dict_rel.pop("id")
         rel_props = str(sorted_dict_rel)
-        path_string_list.append(f"[id:{relationship.get('id', '')!s} type: {relationship.type} {rel_props!s}]-")
+        edge_body = f"id:{relationship.get('id', '')!s} type: {relationship.type} {rel_props!s}"
+        path_string_list.append(path_edge_string(is_forward, edge_body))
     raise ValueError("Neo4j path did not contain any nodes")
 
 
@@ -430,19 +443,26 @@ def path_to_string_mem(path: gqlalchemy_Path) -> str:
         if "id" in sorted_dict:
             sorted_dict.pop("id")
         node_props = str(sorted_dict)
-        path_string_list.append(f"(id:{node._properties.get('id', '')!s} labels: {node_labels!s} {node_props!s})-")
+        path_string_list.append(f"(id:{node._properties.get('id', '')!s} labels: {node_labels!s} {node_props!s})")
 
         if i == n - 1:
-            path_string = "".join(path_string_list)
-            computed_return_value = path_string[:-1]
+            computed_return_value = "".join(path_string_list)
             return computed_return_value
 
+        next_node = path._nodes[i + 1]
         relationship = path._relationships[i]
+        if relationship._start_node_id == node._id and relationship._end_node_id == next_node._id:
+            is_forward = True
+        elif relationship._start_node_id == next_node._id and relationship._end_node_id == node._id:
+            is_forward = False
+        else:
+            raise ValueError("Memgraph path relationship does not connect adjacent path nodes")
         sorted_dict_rel = sort_dict(relationship._properties)
         if "id" in sorted_dict_rel:
             sorted_dict_rel.pop("id")
         rel_props = str(sorted_dict_rel)
-        path_string_list.append(f"[id:{relationship._properties.get('id', '')!s} type: {relationship._type} {rel_props!s}]-")
+        edge_body = f"id:{relationship._properties.get('id', '')!s} type: {relationship._type} {rel_props!s}"
+        path_string_list.append(path_edge_string(is_forward, edge_body))
     return ""
 
 

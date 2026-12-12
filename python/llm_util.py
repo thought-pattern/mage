@@ -74,13 +74,15 @@ class SchemaGenerator(object):
 
     def update_all_relationships_list(
         self,
-        start_labels: tuple[str],
+        start_labels: tuple[str, ...],
         relationship: mgp_Edge,
-        target_labels: tuple[str],
+        target_labels: tuple[str, ...],
     ):
         relationship_type = relationship.type.name
-        for start_label in start_labels:
-            for target_label in target_labels:
+        effective_start_labels = start_labels or ("",)
+        effective_target_labels = target_labels or ("",)
+        for start_label in effective_start_labels:
+            for target_label in effective_target_labels:
                 relationship_key = (start_label, relationship_type, target_label)
                 if relationship_key in self.all_relationship_keys:
                     continue
@@ -117,7 +119,9 @@ class SchemaGenerator(object):
             start = relationship.get(Parameter.START.value, "")
             relationship_type = relationship.get(Parameter.TYPE.value, "")
             end = relationship.get(Parameter.END.value, "")
-            prompt_ready_schema += f"['(:{start})-[:{relationship_type}]->(:{end})']\n"
+            start_node = f"(:{start})" if start else "()"
+            end_node = f"(:{end})" if end else "()"
+            prompt_ready_schema += f"['{start_node}-[:{relationship_type}]->{end_node}']\n"
 
         return prompt_ready_schema
 

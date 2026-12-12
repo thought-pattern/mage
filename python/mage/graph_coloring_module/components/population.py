@@ -123,8 +123,10 @@ class Population(ABC):
         return computed_return_value
 
     def calculate_metrics(self) -> bool:
+        total_conflicts_weight = 0.0
         for individual in self.individuals:
-            self.internal_sum_conflicts_weight += individual.conflicts_weight
+            total_conflicts_weight += individual.conflicts_weight
+        self.internal_sum_conflicts_weight = total_conflicts_weight
         return False
 
     def update_metrics(self, ind: int, old_indv: Individual) -> bool:

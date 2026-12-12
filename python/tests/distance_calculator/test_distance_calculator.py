@@ -16,13 +16,13 @@ POINT_B = {"lat": 45.8150, "lng": 15.9819}
 def test_distance_between_points_km():
     result = calculate_distance_between_points(POINT_A, POINT_B, metrics="km")
 
-    assert result == pytest_approx(197.56, 0.1)
+    assert result == pytest_approx(197.56, abs=0.01)
 
 
 def test_distance_between_points_m():
     result = calculate_distance_between_points(POINT_A, POINT_B, metrics="m")
 
-    assert result == pytest_approx(197568.2, 0.1)
+    assert result == pytest_approx(197568.2, abs=0.1)
 
 
 def test_wrong_metrics():

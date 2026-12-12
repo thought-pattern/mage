@@ -1243,13 +1243,13 @@ def voronoi_cells(
     weight: str = "weight",
 ) -> list:
     computed_return_value = [
-        mgp_Record(center=c1, cell=list(c2))
+        mgp_Record(center=None if isinstance(c1, str) and c1 == "unreachable" else c1, cell=list(c2))
         for c1, c2 in nx_voronoi_cells(MemgraphMultiDiGraph(ctx=ctx), center_nodes, weight=weight).items()
     ]
     return computed_return_value
 
 
-voronoi_cells.__annotations__["return"] = mgp_Record(center=mgp_Vertex, cell=mgp_List[mgp_Vertex])
+voronoi_cells.__annotations__["return"] = mgp_Record(center=mgp_Nullable[mgp_Vertex], cell=mgp_List[mgp_Vertex])
 voronoi_cells = mgp_read_proc(voronoi_cells)
 
 
