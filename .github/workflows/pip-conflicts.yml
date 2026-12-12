@@ -7,8 +7,6 @@ on:
       - "python/tests/requirements.txt"
       - "scripts/requirements-cve-scan.txt"
       - "smoke-release-testing/requirements.txt"
-      - "pyproject.toml"
-      - ".github/workflows/pip-conflicts.yml"
   push:
     branches: [develop, main]
     paths:
@@ -16,8 +14,6 @@ on:
       - "python/tests/requirements.txt"
       - "scripts/requirements-cve-scan.txt"
       - "smoke-release-testing/requirements.txt"
-      - "pyproject.toml"
-      - ".github/workflows/pip-conflicts.yml"
   workflow_dispatch:
 
 permissions:
