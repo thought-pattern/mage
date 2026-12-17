@@ -197,7 +197,7 @@ class ParallelAlgorithm(Algorithm, ABC):
         if running_flag is not None:
             get_obj = getattr(running_flag, "get_obj", None)
             if callable(get_obj):
-                get_obj().value = 0
+                setattr(get_obj(), "value", 0)
             elif not callable(getattr(running_flag, "get_lock", None)):
                 running_flag.value = 0
         for worker in workers:
